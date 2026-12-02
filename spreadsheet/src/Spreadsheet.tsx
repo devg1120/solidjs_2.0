@@ -2,6 +2,13 @@ import { createSignal, createMemo, createEffect, For } from "solid-js";
 
 type Coord = { row: number; col: number };
 
+type BorderSide = {
+  top: string;
+  bottom: string;
+  left: string;
+  right: string;
+};
+
 type CellStyle = {
   align: "left" | "center" | "right";
   vAlign: "top" | "middle" | "bottom";
@@ -13,6 +20,7 @@ type CellStyle = {
   bg: string;
   color: string;
   fontSize: number; 
+  borders: BorderSide;
 };
 
 type SheetSnapshot = {
@@ -355,13 +363,15 @@ export function Spreadsheet() {
           align: "left",
           vAlign: "middle",
           bold: false,
-          italic: false, // ← 追加
-          underline: false, // ← 追加
-          strike: false, // ← 追加
-          wrap: false, // ← 追加
+          italic: false,
+          underline: false,
+          strike: false,
+          wrap: false,
           bg: "#ffffff",
-          color: "#000000", // ← 追加
-          fontSize: 14, // ← 追加
+          color: "#000000", 
+          fontSize: 14, 
+	  borders: { top: "", bottom: "", left: "", right: "" },
+
         }),
       );
     }
@@ -373,6 +383,43 @@ export function Spreadsheet() {
   const updateActiveStyle = (patch: Partial<CellStyle>) => {
     const [getStyle, setStyle] = cellStyles.get(activeId())!;
     setStyle({ ...getStyle(), ...patch });
+    gridContainerRef.focus();
+  };
+
+  const [borderStyle, setBorderStyle] = createSignal("1px solid #000000");
+
+  // 選択範囲に一括で罫線を適用する関数
+  const applyBorders = (mode: "all" | "outer" | "top" | "bottom" | "left" | "right" | "none", 
+  line = "1px solid #000000"
+		       ) => {
+    const { minRow, maxRow, minCol, maxCol } = selectionBounds();
+    //const line = borderStyle();
+
+    for (let r = minRow; r <= maxRow; r++) {
+      for (let c = minCol; c <= maxCol; c++) {
+        const id = toCellId({ row: r, col: c });
+        const [getSt, setSt] = cellStyles.get(id)!;
+        const b = { ...getSt().borders };
+
+        if (mode === "none") {
+          b.top = b.bottom = b.left = b.right = "";
+        } else if (mode === "all") {
+          b.top = b.bottom = b.left = b.right = line;
+        } else if (mode === "outer") {
+          if (r === minRow) b.top = line;
+          if (r === maxRow) b.bottom = line;
+          if (c === minCol) b.left = line;
+          if (c === maxCol) b.right = line;
+        } else {
+          if (mode === "top" && r === minRow) b.top = line;
+          if (mode === "bottom" && r === maxRow) b.bottom = line;
+          if (mode === "left" && c === minCol) b.left = line;
+          if (mode === "right" && c === maxCol) b.right = line;
+        }
+
+        setSt({ ...getSt(), borders: b });
+      }
+    }
     gridContainerRef.focus();
   };
 
@@ -418,6 +465,8 @@ export function Spreadsheet() {
     bg: "#ffffff",
     color: "#000000",
     fontSize: 14,
+    borders: { top: "", bottom: "", left: "", right: "" },
+
   });
 
   // JSONインポート関数
@@ -722,6 +771,38 @@ export function Spreadsheet() {
         </button>
 
         <span style={{ color: "#ccc" }}>|</span>
+</div>
+      <div
+        style={{
+          display: "flex",
+          gap: "6px",
+          "margin-bottom": "8px",
+          "align-items": "center",
+        }}
+      >
+
+        {/* 罫線ボタン */}
+
+        {/* 罫線ボタン */}
+	{/*
+        <button onClick={() => { setBorderStyle("1px solid #000000"); applyBorders("all"); }}>格子</button>
+        <button onClick={() => { setBorderStyle("2px solid #000000"); applyBorders("outer"); }}>太外枠</button>
+        <button onClick={() => { setBorderStyle("1px solid #000000"); applyBorders("bottom"); }}>下線</button>
+        <button onClick={() => { setBorderStyle("3px double #000000"); applyBorders("bottom"); }}>二重下線</button>
+        <button onClick={() => applyBorders("none")}>枠クリア</button>
+*/}
+
+        {/* 罫線ボタン */}
+        <button onClick={() => applyBorders("all", "1px solid #000000")}>格子</button>
+        <button onClick={() => applyBorders("outer", "1px solid #000000")}>外枠</button>
+        <button onClick={() => applyBorders("outer", "2px solid #000000")}>太外枠</button>
+        <button onClick={() => applyBorders("bottom", "2px solid #000000")}>下線</button>
+        <button onClick={() => applyBorders("bottom", "4px double #000000")}>二重下線</button>
+        <button onClick={() => applyBorders("none")}>枠クリア</button>
+
+
+
+        <span style={{ color: "#ccc" }}>|</span>
         <button onClick={() => mergeCells(1, 2)}>横2セル結合</button>
         <button onClick={() => mergeCells(2, 1)}>縦2セル結合</button>
         <button onClick={() => mergeCells(1, 1)}>結合解除</button>
@@ -769,6 +850,8 @@ export function Spreadsheet() {
         <table
           style={{
             "border-collapse": "collapse",
+	    //"border-collapse": "separate", // ← "collapse" から変更
+            //"border-spacing": "0",          // ← 隙間をゼロにする（追加）
             "table-layout": "fixed",
             width: "max-content",
           }}
@@ -891,9 +974,18 @@ export function Spreadsheet() {
                               startEditing();
                             }}
                             style={{
-                              border: isSelected()
-                                ? "2px solid #0066cc"
-                                : "1px solid #ccc",
+                              //border: isSelected()
+                              //  ? "2px solid #0066cc"
+                              //  : "1px solid #ccc",
+// 790〜793行目付近を以下に置き換え
+"border-top": getStyle().borders.top || "1px solid #ccc",
+"border-bottom": getStyle().borders.bottom || "1px solid #ccc",
+"border-left": getStyle().borders.left || "1px solid #ccc",
+"border-right": getStyle().borders.right || "1px solid #ccc",
+outline: isSelected() ? "2px solid #0066cc" : "none",
+"outline-offset": "-2px",
+
+
                               background:
                                 isInRange(r, c) && !isSelected()
                                   ? "#e8f2ff"

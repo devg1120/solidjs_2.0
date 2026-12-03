@@ -19,7 +19,7 @@ type CellStyle = {
   wrap: boolean;
   bg: string;
   color: string;
-  fontSize: number; 
+  fontSize: number;
   borders: BorderSide;
 };
 
@@ -28,7 +28,7 @@ type SheetSnapshot = {
   styles: Record<string, CellStyle>;
   colWidths: number[];
   rowHeights: number[];
-  merges?: Record<string, MergeSpan>; 
+  merges?: Record<string, MergeSpan>;
 };
 
 type MergeSpan = { rowspan: number; colspan: number };
@@ -261,7 +261,6 @@ export function Spreadsheet() {
     if (!expand) setActiveCoord(next);
   };
 
-
   // 結合によって隠れる（スキップすべき）セルIDのセットを自動計算
   const hiddenCells = createMemo(() => {
     const hidden = new Set<string>();
@@ -368,10 +367,9 @@ export function Spreadsheet() {
           strike: false,
           wrap: false,
           bg: "#ffffff",
-          color: "#000000", 
-          fontSize: 14, 
-	  borders: { top: "", bottom: "", left: "", right: "" },
-
+          color: "#000000",
+          fontSize: 14,
+          borders: { top: "", bottom: "", left: "", right: "" },
         }),
       );
     }
@@ -389,9 +387,10 @@ export function Spreadsheet() {
   const [borderStyle, setBorderStyle] = createSignal("1px solid #000000");
 
   // 選択範囲に一括で罫線を適用する関数
-  const applyBorders = (mode: "all" | "outer" | "top" | "bottom" | "left" | "right" | "none", 
-  line = "1px solid #000000"
-		       ) => {
+  const applyBorders = (
+    mode: "all" | "outer" | "top" | "bottom" | "left" | "right" | "none",
+    line = "1px solid #000000",
+  ) => {
     const { minRow, maxRow, minCol, maxCol } = selectionBounds();
     //const line = borderStyle();
 
@@ -466,7 +465,6 @@ export function Spreadsheet() {
     color: "#000000",
     fontSize: 14,
     borders: { top: "", bottom: "", left: "", right: "" },
-
   });
 
   // JSONインポート関数
@@ -495,7 +493,7 @@ export function Spreadsheet() {
       }
     };
     reader.readAsText(file);
-    (e.currentTarget as HTMLInputElement).value = ""; 
+    (e.currentTarget as HTMLInputElement).value = "";
   };
   // 編集開始
   const startEditing = (initialValue?: string) => {
@@ -771,7 +769,7 @@ export function Spreadsheet() {
         </button>
 
         <span style={{ color: "#ccc" }}>|</span>
-</div>
+      </div>
       <div
         style={{
           display: "flex",
@@ -780,11 +778,10 @@ export function Spreadsheet() {
           "align-items": "center",
         }}
       >
-
         {/* 罫線ボタン */}
 
         {/* 罫線ボタン */}
-	{/*
+        {/*
         <button onClick={() => { setBorderStyle("1px solid #000000"); applyBorders("all"); }}>格子</button>
         <button onClick={() => { setBorderStyle("2px solid #000000"); applyBorders("outer"); }}>太外枠</button>
         <button onClick={() => { setBorderStyle("1px solid #000000"); applyBorders("bottom"); }}>下線</button>
@@ -793,14 +790,22 @@ export function Spreadsheet() {
 */}
 
         {/* 罫線ボタン */}
-        <button onClick={() => applyBorders("all", "1px solid #000000")}>格子</button>
-        <button onClick={() => applyBorders("outer", "1px solid #000000")}>外枠</button>
-        <button onClick={() => applyBorders("outer", "2px solid #000000")}>太外枠</button>
-        <button onClick={() => applyBorders("bottom", "2px solid #000000")}>下線</button>
-        <button onClick={() => applyBorders("bottom", "4px double #000000")}>二重下線</button>
+        <button onClick={() => applyBorders("all", "1px solid #000000")}>
+          格子
+        </button>
+        <button onClick={() => applyBorders("outer", "1px solid #000000")}>
+          外枠
+        </button>
+        <button onClick={() => applyBorders("outer", "2px solid #000000")}>
+          太外枠
+        </button>
+        <button onClick={() => applyBorders("bottom", "2px solid #000000")}>
+          下線
+        </button>
+        <button onClick={() => applyBorders("bottom", "4px double #000000")}>
+          二重下線
+        </button>
         <button onClick={() => applyBorders("none")}>枠クリア</button>
-
-
 
         <span style={{ color: "#ccc" }}>|</span>
         <button onClick={() => mergeCells(1, 2)}>横2セル結合</button>
@@ -850,7 +855,7 @@ export function Spreadsheet() {
         <table
           style={{
             "border-collapse": "collapse",
-	    //"border-collapse": "separate", // ← "collapse" から変更
+            //"border-collapse": "separate", // ← "collapse" から変更
             //"border-spacing": "0",          // ← 隙間をゼロにする（追加）
             "table-layout": "fixed",
             width: "max-content",
@@ -977,14 +982,19 @@ export function Spreadsheet() {
                               //border: isSelected()
                               //  ? "2px solid #0066cc"
                               //  : "1px solid #ccc",
-// 790〜793行目付近を以下に置き換え
-"border-top": getStyle().borders.top || "1px solid #ccc",
-"border-bottom": getStyle().borders.bottom || "1px solid #ccc",
-"border-left": getStyle().borders.left || "1px solid #ccc",
-"border-right": getStyle().borders.right || "1px solid #ccc",
-outline: isSelected() ? "2px solid #0066cc" : "none",
-"outline-offset": "-2px",
-
+                              // 790〜793行目付近を以下に置き換え
+                              "border-top":
+                                getStyle().borders.top || "1px solid #ccc",
+                              //"border-bottom": getStyle().borders.bottom || "1px solid #ccc",
+                              "border-bottom": getStyle().borders.bottom,
+                              "border-left":
+                                getStyle().borders.left || "1px solid #ccc",
+                              //"border-right": getStyle().borders.right || "1px solid #ccc",
+                              "border-right": getStyle().borders.right,
+                              outline: isSelected()
+                                ? "2px solid #0066cc"
+                                : "none",
+                              "outline-offset": "-2px",
 
                               background:
                                 isInRange(r, c) && !isSelected()

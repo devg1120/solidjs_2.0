@@ -1514,6 +1514,7 @@ const pasteSelection = async () => {
           }}
           rowSpan={merges()[id]?.rowspan ?? 1}
           colSpan={merges()[id]?.colspan ?? 1}
+	  /*
           onMouseDown={(e) => {
             if (e.button !== 0) return;
             const coord = { row: r, col: c };
@@ -1539,6 +1540,41 @@ const pasteSelection = async () => {
             }
             gridContainerRef.focus();
           }}
+*/
+
+
+          onMouseDown={(e) => {
+            if (e.button !== 0) return;
+            const coord = { row: r, col: c };
+
+            const isFormulaMode =
+              isEditing() &&
+              (rawCells.get(activeId())?.[0]() ?? "").startsWith("=");
+
+            if (isFormulaMode && !isSelected()) {
+              e.preventDefault();
+              setRefDragStart(coord);
+              applyFormulaRef(coord, coord, true);
+              return;
+            }
+
+            if (isEditing() && !isSelected()) finishEditing();
+            if (e.shiftKey) {
+              setFocusCoord(coord);
+            } else {
+              setActiveCoord(coord);
+              setFocusCoord(coord);
+              setIsDragging(true);
+            }
+            
+            // ▼ 編集中でなければブラウザのデフォルト選択・フォーカス解除を防止して確実にグリッドへフォーカスを戻す
+            if (!isEditing()) {
+              e.preventDefault();
+              gridContainerRef.focus();
+            }
+          }}
+
+
           onMouseEnter={() => {
             const refStart = refDragStart();
             if (refStart) {
@@ -2322,6 +2358,7 @@ const pasteSelection = async () => {
         {/* 4-A. 左上固定セルオーバーレイ（行・列ともに固定） */}
         <Show when={freezeRows() > 0 && freezeCols() > 0}>
           <div
+	    onKeyDown={handleGridKeyDown} // ← 追加
             style={{
               position: "absolute",
               top: "24px",
@@ -2373,6 +2410,7 @@ const pasteSelection = async () => {
         <Show when={freezeRows() > 0}>
           <div
             ref={topFreezeRef}
+	    onKeyDown={handleGridKeyDown} // ← 追加
             style={{
               position: "absolute",
               top: "24px",
@@ -2421,6 +2459,7 @@ const pasteSelection = async () => {
         <Show when={freezeCols() > 0}>
           <div
             ref={leftFreezeRef}
+	    onKeyDown={handleGridKeyDown} // ← 追加
             style={{
               position: "absolute",
               top: "24px",

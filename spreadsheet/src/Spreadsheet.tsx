@@ -1487,10 +1487,7 @@ const pasteSelection = async () => {
     const [getStyle] = cellStyles.get(id)!;
     const getComputed = computedCells.get(id)!;
     const isSelected = () => activeCoord().row === r && activeCoord().col === c;
-    // 固定対象セルの場合はオーバーレイ側のみで編集UIを表示し、本体の隠しinputと競合させない
     const isFrozenCell = () => r < freezeRows() || c < freezeCols();
-    //const isCellEditing = () =>
-    //  isSelected() && isEditing() && (isOverlay || !isFrozenCell());
     const isTopMostPane = () => {
       const inFrozenRow = r < freezeRows();
       const inFrozenCol = c < freezeCols();
@@ -1948,16 +1945,6 @@ const pasteSelection = async () => {
           "align-items": "center",
         }}
       >
-        {/* 罫線ボタン */}
-
-        {/* 罫線ボタン */}
-        {/*
-        <button onClick={() => { setBorderStyle("1px solid #000000"); applyBorders("all"); }}>格子</button>
-        <button onClick={() => { setBorderStyle("2px solid #000000"); applyBorders("outer"); }}>太外枠</button>
-        <button onClick={() => { setBorderStyle("1px solid #000000"); applyBorders("bottom"); }}>下線</button>
-        <button onClick={() => { setBorderStyle("3px double #000000"); applyBorders("bottom"); }}>二重下線</button>
-        <button onClick={() => applyBorders("none")}>枠クリア</button>
-*/}
 
         {/* 罫線ボタン */}
         <button onClick={() => applyBorders("all", "1px solid #000000")}>

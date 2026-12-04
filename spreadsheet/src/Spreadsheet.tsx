@@ -1,4 +1,4 @@
-import { createSignal, createMemo, createEffect, For , Show} from "solid-js";
+import { createSignal, createMemo, createEffect, For, Show } from "solid-js";
 
 type Coord = { row: number; col: number };
 
@@ -83,17 +83,16 @@ export function Spreadsheet() {
   const ROWS = 40;
   const COLS = 20;
 
-
   // グリッドコンテナの参照（フォーカス復帰・スクロール同期用）
   let gridContainerRef!: HTMLDivElement;
   let colHeaderRef!: HTMLDivElement;
   let rowHeaderRef!: HTMLDivElement;
-
+  /*
   const handleGridScroll = () => {
     if (colHeaderRef) colHeaderRef.scrollLeft = gridContainerRef.scrollLeft;
     if (rowHeaderRef) rowHeaderRef.scrollTop = gridContainerRef.scrollTop;
   };
-
+*/
   const cellRefs = new Map<string, HTMLTableCellElement>();
   // 1. セルデータと計算エンジン
   const rawCells = new Map<string, ReturnType<typeof createSignal<string>>>();
@@ -105,7 +104,7 @@ export function Spreadsheet() {
 
   const computedCells = new Map<string, () => string | number>();
 
-// 数式文字列から参照しているセルID一覧を抽出するヘルパー（$付き絶対参照対応）
+  // 数式文字列から参照しているセルID一覧を抽出するヘルパー（$付き絶対参照対応）
   const extractRefs = (expr: string): string[] => {
     if (!expr.startsWith("=")) return [];
     const refs: string[] = [];
@@ -129,8 +128,7 @@ export function Spreadsheet() {
     return refs;
   };
 
-
- // 生データ（rawCells）を辿って循環参照があるか事前に判定する
+  // 生データ（rawCells）を辿って循環参照があるか事前に判定する
   const hasCycle = (startId: string): boolean => {
     const visited = new Set<string>();
     const stack = [startId];
@@ -147,8 +145,6 @@ export function Spreadsheet() {
     }
     return false;
   };
-
-
 
   // 括弧やダブルクォーテーションの内側を無視してカンマで引数を分割するヘルパー
   const splitArgs = (argsStr: string): string[] => {
@@ -193,22 +189,32 @@ export function Spreadsheet() {
       const isNumeric =
         rhsRaw !== "" && target !== "" && !isNaN(rhsNum) && !isNaN(lhsNum);
 
-      if (op === "=") return isNumeric ? lhsNum === rhsNum : String(target) === rhsRaw;
-      if (op === "<>") return isNumeric ? lhsNum !== rhsNum : String(target) !== rhsRaw;
-      if (op === ">") return isNumeric ? lhsNum > rhsNum : String(target) > rhsRaw;
-      if (op === "<") return isNumeric ? lhsNum < rhsNum : String(target) < rhsRaw;
-      if (op === ">=") return isNumeric ? lhsNum >= rhsNum : String(target) >= rhsRaw;
-      if (op === "<=") return isNumeric ? lhsNum <= rhsNum : String(target) <= rhsRaw;
+      if (op === "=")
+        return isNumeric ? lhsNum === rhsNum : String(target) === rhsRaw;
+      if (op === "<>")
+        return isNumeric ? lhsNum !== rhsNum : String(target) !== rhsRaw;
+      if (op === ">")
+        return isNumeric ? lhsNum > rhsNum : String(target) > rhsRaw;
+      if (op === "<")
+        return isNumeric ? lhsNum < rhsNum : String(target) < rhsRaw;
+      if (op === ">=")
+        return isNumeric ? lhsNum >= rhsNum : String(target) >= rhsRaw;
+      if (op === "<=")
+        return isNumeric ? lhsNum <= rhsNum : String(target) <= rhsRaw;
     }
 
     // 演算子がない場合は完全一致（数値同士なら数値比較）
     const critNum = Number(crit);
-    if (crit !== "" && target !== "" && !isNaN(critNum) && !isNaN(Number(target))) {
+    if (
+      crit !== "" &&
+      target !== "" &&
+      !isNaN(critNum) &&
+      !isNaN(Number(target))
+    ) {
       return Number(target) === critNum;
     }
     return String(target) === crit;
   };
-
 
   const evaluateFormula = (selfId: string, expr: string): string | number => {
     if (!expr.startsWith("=")) {
@@ -226,7 +232,6 @@ export function Spreadsheet() {
       const fnRegex =
         /\b(SUM|AVERAGE|MAX|MIN|COUNT|COUNTA|SUMIF|COUNTIF|VLOOKUP|IF|IFERROR|AND|OR|NOT|ROUND|ROUNDUP|ROUNDDOWN|ABS|CONCAT)\(([^()]*)\)/i;
 
-
       while (fnRegex.test(body)) {
         body = body.replace(fnRegex, (_, rawFn: string, argsStr: string) => {
           const fn = rawFn.toUpperCase();
@@ -235,8 +240,6 @@ export function Spreadsheet() {
           // ▼ ステップ 2/3（条件・数値・文字列関数）をここに貼り付け
 
           // ▼ ステップ 3/3（集計関数 SUM〜COUNTIF）をここに貼り付け
-
-
 
           // 引数内の単一セル参照と演算子（=, <>）をJS評価可能な式に変換するミニヘルパー
           const evalExprArg = (sub: string) => {
@@ -255,10 +258,10 @@ export function Spreadsheet() {
             return new Function(`return (${jsCond})`)();
           };
 
-
           if (fn === "AND" || fn === "OR") {
             const flags = args.map((a) => Boolean(evalExprArg(a)));
-            const ok = fn === "AND" ? flags.every(Boolean) : flags.some(Boolean);
+            const ok =
+              fn === "AND" ? flags.every(Boolean) : flags.some(Boolean);
             return ok ? "true" : "false";
           }
 
@@ -283,7 +286,9 @@ export function Spreadsheet() {
             const colIndex = Number(evalExprArg(args[2] ?? "1"));
             const exactMatch =
               args[3] !== undefined &&
-              ["false", "0"].includes(String(evalExprArg(args[3])).toLowerCase());
+              ["false", "0"].includes(
+                String(evalExprArg(args[3])).toLowerCase(),
+              );
 
             if (!rangeClean.includes(":") || colIndex < 1) return '"#VALUE!"';
             const [sId, eId] = rangeClean.split(":");
@@ -298,22 +303,32 @@ export function Spreadsheet() {
 
             let matchedRow = -1;
             for (let r = minR; r <= maxR; r++) {
-              const cellVal = computedCells.get(toCellId({ row: r, col: minC }))?.();
-              if (cellVal === key || String(cellVal ?? "") === String(key ?? "")) {
+              const cellVal = computedCells.get(
+                toCellId({ row: r, col: minC }),
+              )?.();
+              if (
+                cellVal === key ||
+                String(cellVal ?? "") === String(key ?? "")
+              ) {
                 matchedRow = r;
                 break;
               }
-              if (!exactMatch && cellVal !== "" && cellVal !== undefined && cellVal <= key) {
+              if (
+                !exactMatch &&
+                cellVal !== "" &&
+                cellVal !== undefined &&
+                cellVal <= key
+              ) {
                 matchedRow = r;
               }
             }
 
             if (matchedRow === -1) return '"#N/A"';
-            const out = computedCells.get(toCellId({ row: matchedRow, col: minC + colIndex - 1 }))?.();
+            const out = computedCells.get(
+              toCellId({ row: matchedRow, col: minC + colIndex - 1 }),
+            )?.();
             return typeof out === "number" ? String(out) : `"${out ?? ""}"`;
           }
-
-
 
           if (fn === "IF") {
             const cond = Boolean(evalExprArg(args[0] ?? "false"));
@@ -330,7 +345,9 @@ export function Spreadsheet() {
               fn === "ROUND"
                 ? Math.round(num * factor) / factor
                 : fn === "ROUNDUP"
-                  ? (num >= 0 ? Math.ceil(num * factor) : Math.floor(num * factor)) / factor
+                  ? (num >= 0
+                      ? Math.ceil(num * factor)
+                      : Math.floor(num * factor)) / factor
                   : Math.trunc(num * factor) / factor;
             return String(rVal);
           }
@@ -340,7 +357,9 @@ export function Spreadsheet() {
           }
 
           if (fn === "CONCAT") {
-            const joined = args.map((a) => String(evalExprArg(a) ?? "")).join("");
+            const joined = args
+              .map((a) => String(evalExprArg(a) ?? ""))
+              .join("");
             return `"${joined}"`;
           }
 
@@ -379,19 +398,23 @@ export function Spreadsheet() {
           }
 
           if (fn === "COUNTA") return String(vals.length);
-          const nums = vals.filter((v): v is number => typeof v === "number" && !isNaN(v));
+          const nums = vals.filter(
+            (v): v is number => typeof v === "number" && !isNaN(v),
+          );
           if (fn === "SUM") return String(nums.reduce((a, b) => a + b, 0));
-          if (fn === "AVERAGE") return nums.length ? String(nums.reduce((a, b) => a + b, 0) / nums.length) : "0";
-          if (fn === "MAX") return nums.length ? String(Math.max(...nums)) : "0";
-          if (fn === "MIN") return nums.length ? String(Math.min(...nums)) : "0";
+          if (fn === "AVERAGE")
+            return nums.length
+              ? String(nums.reduce((a, b) => a + b, 0) / nums.length)
+              : "0";
+          if (fn === "MAX")
+            return nums.length ? String(Math.max(...nums)) : "0";
+          if (fn === "MIN")
+            return nums.length ? String(Math.min(...nums)) : "0";
           if (fn === "COUNT") return String(nums.length);
-
 
           return "0";
         });
       }
-
-
 
       // 1. 参照セルにエラー値（#N/A, #REF! 等）が含まれていたらそのままエラーを伝播
       let hasRefError: string | null = null;
@@ -409,7 +432,9 @@ export function Spreadsheet() {
       if (hasRefError) return hasRefError;
 
       // 2. Excel互換の文字列連結 "&" を JS の "+" に変換（文字列外の "&" のみ）
-      const withConcat = parsed.replace(/"[^"]*"|&/g, (m) => (m === "&" ? "+" : m));
+      const withConcat = parsed.replace(/"[^"]*"|&/g, (m) =>
+        m === "&" ? "+" : m,
+      );
 
       // 3. 比較演算子 "=" と "<>" をJS評価用に変換して計算実行
       const jsExpr = withConcat
@@ -426,10 +451,8 @@ export function Spreadsheet() {
     }
   };
 
+  //# ######################################################################
 
-
-//# ######################################################################
-	  
   // 数式評価エンジン（$付き絶対参照・#REF!対応）
   const evaluateFormula__ = (selfId: string, expr: string): string | number => {
     if (!expr.startsWith("=")) {
@@ -516,7 +539,10 @@ export function Spreadsheet() {
 
   // 数式編集中のマウス参照選択用
   const [refDragStart, setRefDragStart] = createSignal<Coord | null>(null);
-  const [refSpan, setRefSpan] = createSignal<{ start: number; end: number } | null>(null);
+  const [refSpan, setRefSpan] = createSignal<{
+    start: number;
+    end: number;
+  } | null>(null);
 
   // マウスポイント・ドラッグ中の参照範囲ハイライト用
   const [refPreviewBounds, setRefPreviewBounds] = createSignal<{
@@ -526,9 +552,7 @@ export function Spreadsheet() {
     maxCol: number;
   } | null>(null);
 
-
   let activeInputRef: HTMLInputElement | HTMLTextAreaElement | null = null;
-
 
   // 結合情報のマップ（例: "A1" -> { rowspan: 2, colspan: 3 }）
   const [merges, setMerges] = createSignal<Record<string, MergeSpan>>({});
@@ -552,7 +576,7 @@ export function Spreadsheet() {
 
   // 選択中の範囲をそのまま結合する関数
   const mergeSelection = () => {
-	  pushHistory();
+    pushHistory();
     const { minRow, maxRow, minCol, maxCol } = selectionBounds();
     const rowspan = maxRow - minRow + 1;
     const colspan = maxCol - minCol + 1;
@@ -589,52 +613,52 @@ export function Spreadsheet() {
     return hidden;
   });
 
-// 指定座標が結合セル（起点または隠れセル）に属していれば、その起点情報とサイズを返す
-const getMergeOwner = (coord: Coord) => {
-  for (const [startId, span] of Object.entries(merges())) {
-    const start = fromCellId(startId);
-    if (
-      coord.row >= start.row &&
-      coord.row < start.row + span.rowspan &&
-      coord.col >= start.col &&
-      coord.col < start.col + span.colspan
-    ) {
-      return { start, span };
+  // 指定座標が結合セル（起点または隠れセル）に属していれば、その起点情報とサイズを返す
+  const getMergeOwner = (coord: Coord) => {
+    for (const [startId, span] of Object.entries(merges())) {
+      const start = fromCellId(startId);
+      if (
+        coord.row >= start.row &&
+        coord.row < start.row + span.rowspan &&
+        coord.col >= start.col &&
+        coord.col < start.col + span.colspan
+      ) {
+        return { start, span };
+      }
     }
-  }
-  return null;
-};
-
-const moveSelection = (dRow: number, dCol: number, expand = false) => {
-  const base = expand ? focusCoord() : activeCoord();
-  let targetRow = base.row + dRow;
-  let targetCol = base.col + dCol;
-
-  // 1. 現在位置が結合セル内の場合、その結合範囲の外側へ一気にスキップさせる
-  const currentOwner = getMergeOwner(base);
-  if (currentOwner) {
-    const { start, span } = currentOwner;
-    if (dRow > 0) targetRow = start.row + span.rowspan; // 下へ抜ける
-    if (dRow < 0) targetRow = start.row - 1;            // 上へ抜ける
-    if (dCol > 0) targetCol = start.col + span.colspan; // 右へ抜ける
-    if (dCol < 0) targetCol = start.col - 1;            // 左へ抜ける
-  }
-
-  // グリッドの範囲内に収める
-  let next: Coord = {
-    row: Math.max(0, Math.min(ROWS - 1, targetRow)),
-    col: Math.max(0, Math.min(COLS - 1, targetCol)),
+    return null;
   };
 
-  // 2. 移動先が別の結合セルの「隠れセル」だった場合、その結合セルの起点（左上）へ移動させる
-  const nextOwner = getMergeOwner(next);
-  if (nextOwner) {
-    next = nextOwner.start;
-  }
+  const moveSelection = (dRow: number, dCol: number, expand = false) => {
+    const base = expand ? focusCoord() : activeCoord();
+    let targetRow = base.row + dRow;
+    let targetCol = base.col + dCol;
 
-  setFocusCoord(next);
-  if (!expand) setActiveCoord(next);
-};
+    // 1. 現在位置が結合セル内の場合、その結合範囲の外側へ一気にスキップさせる
+    const currentOwner = getMergeOwner(base);
+    if (currentOwner) {
+      const { start, span } = currentOwner;
+      if (dRow > 0) targetRow = start.row + span.rowspan; // 下へ抜ける
+      if (dRow < 0) targetRow = start.row - 1; // 上へ抜ける
+      if (dCol > 0) targetCol = start.col + span.colspan; // 右へ抜ける
+      if (dCol < 0) targetCol = start.col - 1; // 左へ抜ける
+    }
+
+    // グリッドの範囲内に収める
+    let next: Coord = {
+      row: Math.max(0, Math.min(ROWS - 1, targetRow)),
+      col: Math.max(0, Math.min(COLS - 1, targetCol)),
+    };
+
+    // 2. 移動先が別の結合セルの「隠れセル」だった場合、その結合セルの起点（左上）へ移動させる
+    const nextOwner = getMergeOwner(next);
+    if (nextOwner) {
+      next = nextOwner.start;
+    }
+
+    setFocusCoord(next);
+    if (!expand) setActiveCoord(next);
+  };
 
   // 結合・解除の実行関数
   const mergeCells = (rowspan: number, colspan: number) => {
@@ -658,11 +682,12 @@ const moveSelection = (dRow: number, dCol: number, expand = false) => {
     },
   );
 
-
   // 2.5 列幅の状態管理（初期値 100px）
   const colWidths = Array.from({ length: COLS }, () => createSignal(100));
   // 実際の <col> の描画幅を同期
-  const renderedColWidths = Array.from({ length: COLS }, () => createSignal(100));
+  const renderedColWidths = Array.from({ length: COLS }, () =>
+    createSignal(100),
+  );
 
   const colObserver = new ResizeObserver((entries) => {
     for (const entry of entries) {
@@ -675,7 +700,6 @@ const moveSelection = (dRow: number, dCol: number, expand = false) => {
       }
     }
   });
-
 
   const startColResize = (colIdx: number, e: MouseEvent) => {
     e.preventDefault();
@@ -699,11 +723,12 @@ const moveSelection = (dRow: number, dCol: number, expand = false) => {
     window.addEventListener("mouseup", onMouseUp);
   };
 
-
   // 2.6 行の高さの状態管理（初期値 24px）
   const rowHeights = Array.from({ length: ROWS }, () => createSignal(27));
   // 実際の <tr> の描画高さ（フォントサイズやinput編集で膨らんだ分を同期）
-  const renderedRowHeights = Array.from({ length: ROWS }, () => createSignal(27));
+  const renderedRowHeights = Array.from({ length: ROWS }, () =>
+    createSignal(27),
+  );
 
   const rowObserver = new ResizeObserver((entries) => {
     for (const entry of entries) {
@@ -772,7 +797,7 @@ const moveSelection = (dRow: number, dCol: number, expand = false) => {
 
   // 選択中のセルの書式を取得・更新するヘルパー
   const currentStyle = () => cellStyles.get(activeId())![0]();
-/*
+  /*
   const updateActiveStyle = (patch: Partial<CellStyle>) => {
     const [getStyle, setStyle] = cellStyles.get(activeId())!;
     setStyle({ ...getStyle(), ...patch });
@@ -781,7 +806,7 @@ const moveSelection = (dRow: number, dCol: number, expand = false) => {
 */
   // 選択範囲内の全セルに書式を一括適用するヘルパー
   const updateActiveStyle = (patch: Partial<CellStyle>, focusGrid = true) => {
-	  pushHistory();
+    pushHistory();
     const { minRow, maxRow, minCol, maxCol } = selectionBounds();
 
     for (let r = minRow; r <= maxRow; r++) {
@@ -804,7 +829,6 @@ const moveSelection = (dRow: number, dCol: number, expand = false) => {
     mode: "all" | "outer" | "top" | "bottom" | "left" | "right" | "none",
     line = "1px solid #000000",
   ) => {
-
     pushHistory();
     const { minRow, maxRow, minCol, maxCol } = selectionBounds();
     //const line = borderStyle();
@@ -912,7 +936,6 @@ const moveSelection = (dRow: number, dCol: number, expand = false) => {
     (e.currentTarget as HTMLInputElement).value = "";
   };
 
-
   // 2.8 Undo / Redo 履歴管理
   const [undoStack, setUndoStack] = createSignal<SheetSnapshot[]>([]);
   const [redoStack, setRedoStack] = createSignal<SheetSnapshot[]>([]);
@@ -942,9 +965,7 @@ const moveSelection = (dRow: number, dCol: number, expand = false) => {
       setRaw(snap.cells?.[id] ?? "");
       const [, setStyle] = cellStyles.get(id)!;
       setStyle(
-        snap.styles?.[id]
-          ? cloneStyle(snap.styles[id])
-          : defaultStyle(),
+        snap.styles?.[id] ? cloneStyle(snap.styles[id]) : defaultStyle(),
       );
     }
     snap.colWidths?.forEach((w, i) => colWidths[i]?.[1](w));
@@ -976,7 +997,6 @@ const moveSelection = (dRow: number, dCol: number, expand = false) => {
     applySnapshot(next);
   };
 
-
   // 編集開始
   const startEditing = (initialValue?: string) => {
     pushHistory();
@@ -1002,7 +1022,11 @@ const moveSelection = (dRow: number, dCol: number, expand = false) => {
   };
 
   // 数式内のカーソル位置（またはドラッグ中の参照範囲）に "A1" や "A1:B3" を書き込む
-  const applyFormulaRef = (startCoord: Coord, endCoord: Coord, isInitialClick: boolean) => {
+  const applyFormulaRef = (
+    startCoord: Coord,
+    endCoord: Coord,
+    isInitialClick: boolean,
+  ) => {
     const [getRaw, setRaw] = rawCells.get(activeId())!;
     const val = getRaw();
     const minR = Math.min(startCoord.row, endCoord.row);
@@ -1028,7 +1052,12 @@ const moveSelection = (dRow: number, dCol: number, expand = false) => {
 
     setRaw(nextVal);
     setRefSpan({ start: insertStart, end: nextEnd });
-    setRefPreviewBounds({ minRow: minR, maxRow: maxR, minCol: minC, maxCol: maxC });
+    setRefPreviewBounds({
+      minRow: minR,
+      maxRow: maxR,
+      minCol: minC,
+      maxCol: maxC,
+    });
 
     // 入力欄のフォーカスとカーソル位置を維持
     setTimeout(() => {
@@ -1049,11 +1078,16 @@ const moveSelection = (dRow: number, dCol: number, expand = false) => {
     const refPattern =
       /(\$?)([A-Z]+)(\$?)([0-9]+)(?::(\$?)([A-Z]+)(\$?)([0-9]+))?/g;
 
-    const cycleToken = (cAbs: string, col: string, rAbs: string, row: string) => {
+    const cycleToken = (
+      cAbs: string,
+      col: string,
+      rAbs: string,
+      row: string,
+    ) => {
       if (!cAbs && !rAbs) return `$${col}$${row}`; // A1  -> $A$1
-      if (cAbs && rAbs) return `${col}$${row}`;    // $A$1 -> A$1
-      if (!cAbs && rAbs) return `$${col}${row}`;   // A$1 -> $A1
-      return `${col}${row}`;                       // $A1 -> A1
+      if (cAbs && rAbs) return `${col}$${row}`; // $A$1 -> A$1
+      if (!cAbs && rAbs) return `$${col}${row}`; // A$1 -> $A1
+      return `${col}${row}`; // $A1 -> A1
     };
 
     let match: RegExpExecArray | null;
@@ -1083,139 +1117,137 @@ const moveSelection = (dRow: number, dCol: number, expand = false) => {
     }
   };
 
+  // 数式内のセル参照を (dRow, dCol) だけシフトさせる（$付きの絶対参照は維持）
+  const shiftFormula = (expr: string, dRow: number, dCol: number): string => {
+    if (!expr.startsWith("=") || (dRow === 0 && dCol === 0)) return expr;
 
-// 数式内のセル参照を (dRow, dCol) だけシフトさせる（$付きの絶対参照は維持）
-const shiftFormula = (expr: string, dRow: number, dCol: number): string => {
-  if (!expr.startsWith("=") || (dRow === 0 && dCol === 0)) return expr;
+    // 文字列リテラル("...")は除外しつつ、セル参照(($?)([A-Z]+)($?)([0-9]+))を置換
+    return expr.replace(
+      /"[^"]*"|\b(\$?)([A-Z]+)(\$?)([0-9]+)\b/g,
+      (match, colAbs, colStr, rowAbs, rowStr) => {
+        if (match.startsWith('"')) return match; // 文字列内は変換しない
 
-  // 文字列リテラル("...")は除外しつつ、セル参照(($?)([A-Z]+)($?)([0-9]+))を置換
-  return expr.replace(
-    /"[^"]*"|\b(\$?)([A-Z]+)(\$?)([0-9]+)\b/g,
-    (match, colAbs, colStr, rowAbs, rowStr) => {
-      if (match.startsWith('"')) return match; // 文字列内は変換しない
+        const coord = fromCellId(`${colStr}${rowStr}`);
+        const nextCol = colAbs ? coord.col : coord.col + dCol;
+        const nextRow = rowAbs ? coord.row : coord.row + dRow;
 
-      const coord = fromCellId(`${colStr}${rowStr}`);
-      const nextCol = colAbs ? coord.col : coord.col + dCol;
-      const nextRow = rowAbs ? coord.row : coord.row + dRow;
+        // シートの範囲外にはみ出た場合は #REF! にする
+        if (nextRow < 0 || nextRow >= ROWS || nextCol < 0 || nextCol >= COLS) {
+          return "#REF!";
+        }
 
-      // シートの範囲外にはみ出た場合は #REF! にする
-      if (nextRow < 0 || nextRow >= ROWS || nextCol < 0 || nextCol >= COLS) {
-        return "#REF!";
-      }
+        const nextId = toCellId({ row: nextRow, col: nextCol });
+        const parsed = nextId.match(/^([A-Z]+)([0-9]+)$/)!;
+        return `${colAbs}${parsed[1]}${rowAbs}${parsed[2]}`;
+      },
+    );
+  };
 
-      const nextId = toCellId({ row: nextRow, col: nextCol });
-      const parsed = nextId.match(/^([A-Z]+)([0-9]+)$/)!;
-      return `${colAbs}${parsed[1]}${rowAbs}${parsed[2]}`;
-    },
-  );
-};
+  // 内部コピー用の保持データ（数式・起点座標・書式も保持）
+  const [copiedGrid, setCopiedGrid] = createSignal<{
+    tsv: string;
+    rawRows: string[][];
+    styleRows: CellStyle[][];
+    origin: Coord;
+  } | null>(null);
 
-
-// 内部コピー用の保持データ（数式・起点座標・書式も保持）
-const [copiedGrid, setCopiedGrid] = createSignal<{
-  tsv: string;
-  rawRows: string[][];
-  styleRows: CellStyle[][];
-  origin: Coord;
-} | null>(null);
-
-// 書式オブジェクトを安全に複製するヘルパー（bordersの参照共有を防ぐ）
-const cloneStyle = (st: CellStyle): CellStyle => ({
-  ...st,
-  borders: { ...st.borders },
-});
-
-// 範囲コピー（Ctrl+C / Ctrl+Shift+C）
-const copySelection = async () => {
-  const { minRow, maxRow, minCol, maxCol } = selectionBounds();
-  const displayRows: string[] = [];
-  const rawRows: string[][] = [];
-  const styleRows: CellStyle[][] = [];
-
-  for (let r = minRow; r <= maxRow; r++) {
-    const displayCols: string[] = [];
-    const rawCols: string[] = [];
-    const styleCols: CellStyle[] = [];
-    for (let c = minCol; c <= maxCol; c++) {
-      const id = toCellId({ row: r, col: c });
-      displayCols.push(String(computedCells.get(id)?.() ?? ""));
-      rawCols.push(rawCells.get(id)?.[0]() ?? "");
-      styleCols.push(cloneStyle(cellStyles.get(id)![0]()));
-    }
-    displayRows.push(displayCols.join("\t"));
-    rawRows.push(rawCols);
-    styleRows.push(styleCols);
-  }
-
-  const tsv = displayRows.join("\n");
-  setCopiedGrid({
-    tsv,
-    rawRows,
-    styleRows,
-    origin: { row: minRow, col: minCol },
+  // 書式オブジェクトを安全に複製するヘルパー（bordersの参照共有を防ぐ）
+  const cloneStyle = (st: CellStyle): CellStyle => ({
+    ...st,
+    borders: { ...st.borders },
   });
 
-  try {
-    await navigator.clipboard.writeText(tsv);
-  } catch {
-    // クリップボード権限がない環境でも内部コピーは維持
-  }
-};
+  // 範囲コピー（Ctrl+C / Ctrl+Shift+C）
+  const copySelection = async () => {
+    const { minRow, maxRow, minCol, maxCol } = selectionBounds();
+    const displayRows: string[] = [];
+    const rawRows: string[][] = [];
+    const styleRows: CellStyle[][] = [];
 
-// 範囲ペースト（withStyle = true の場合は書式も貼り付け）
-const pasteSelection = async (withStyle = false) => {
-  let text = "";
-  try {
-    text = await navigator.clipboard.readText();
-  } catch {
-    text = copiedGrid()?.tsv ?? "";
-  }
-  if (!text) return;
+    for (let r = minRow; r <= maxRow; r++) {
+      const displayCols: string[] = [];
+      const rawCols: string[] = [];
+      const styleCols: CellStyle[] = [];
+      for (let c = minCol; c <= maxCol; c++) {
+        const id = toCellId({ row: r, col: c });
+        displayCols.push(String(computedCells.get(id)?.() ?? ""));
+        rawCols.push(rawCells.get(id)?.[0]() ?? "");
+        styleCols.push(cloneStyle(cellStyles.get(id)![0]()));
+      }
+      displayRows.push(displayCols.join("\t"));
+      rawRows.push(rawCols);
+      styleRows.push(styleCols);
+    }
 
-  pushHistory();
+    const tsv = displayRows.join("\n");
+    setCopiedGrid({
+      tsv,
+      rawRows,
+      styleRows,
+      origin: { row: minRow, col: minCol },
+    });
 
-  const lines = text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
-  const parsedRows = lines.map((line) => line.split("\t"));
+    try {
+      await navigator.clipboard.writeText(tsv);
+    } catch {
+      // クリップボード権限がない環境でも内部コピーは維持
+    }
+  };
 
-  const cached = copiedGrid();
-  const useRaw = cached && cached.tsv === lines.join("\n");
-  const sourceRows = useRaw ? cached.rawRows : parsedRows;
+  // 範囲ペースト（withStyle = true の場合は書式も貼り付け）
+  const pasteSelection = async (withStyle = false) => {
+    let text = "";
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      text = copiedGrid()?.tsv ?? "";
+    }
+    if (!text) return;
 
-  const start = activeCoord();
-  const dRow = useRaw ? start.row - cached.origin.row : 0;
-  const dCol = useRaw ? start.col - cached.origin.col : 0;
+    pushHistory();
 
-  const maxR = Math.min(ROWS - 1, start.row + sourceRows.length - 1);
-  const maxC = Math.min(
-    COLS - 1,
-    start.col + (sourceRows[0]?.length ?? 1) - 1,
-  );
+    const lines = text.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
+    const parsedRows = lines.map((line) => line.split("\t"));
 
-  for (let r = 0; r < sourceRows.length; r++) {
-    const targetRow = start.row + r;
-    if (targetRow >= ROWS) break;
-    for (let c = 0; c < sourceRows[r].length; c++) {
-      const targetCol = start.col + c;
-      if (targetCol >= COLS) break;
-      const id = toCellId({ row: targetRow, col: targetCol });
+    const cached = copiedGrid();
+    const useRaw = cached && cached.tsv === lines.join("\n");
+    const sourceRows = useRaw ? cached.rawRows : parsedRows;
 
-      // 1. 値・数式の貼り付け
-      const val = useRaw
-        ? shiftFormula(sourceRows[r][c], dRow, dCol)
-        : sourceRows[r][c];
-      rawCells.get(id)?.[1](val);
+    const start = activeCoord();
+    const dRow = useRaw ? start.row - cached.origin.row : 0;
+    const dCol = useRaw ? start.col - cached.origin.col : 0;
 
-      // 2. Shift併用時かつ内部コピーデータがある場合は書式も貼り付け
-      if (withStyle && useRaw && cached.styleRows[r]?.[c]) {
-        cellStyles.get(id)?.[1](cloneStyle(cached.styleRows[r][c]));
+    const maxR = Math.min(ROWS - 1, start.row + sourceRows.length - 1);
+    const maxC = Math.min(
+      COLS - 1,
+      start.col + (sourceRows[0]?.length ?? 1) - 1,
+    );
+
+    for (let r = 0; r < sourceRows.length; r++) {
+      const targetRow = start.row + r;
+      if (targetRow >= ROWS) break;
+      for (let c = 0; c < sourceRows[r].length; c++) {
+        const targetCol = start.col + c;
+        if (targetCol >= COLS) break;
+        const id = toCellId({ row: targetRow, col: targetCol });
+
+        // 1. 値・数式の貼り付け
+        const val = useRaw
+          ? shiftFormula(sourceRows[r][c], dRow, dCol)
+          : sourceRows[r][c];
+        rawCells.get(id)?.[1](val);
+
+        // 2. Shift併用時かつ内部コピーデータがある場合は書式も貼り付け
+        if (withStyle && useRaw && cached.styleRows[r]?.[c]) {
+          cellStyles.get(id)?.[1](cloneStyle(cached.styleRows[r][c]));
+        }
       }
     }
-  }
 
-  setFocusCoord({ row: maxR, col: maxC });
-};
+    setFocusCoord({ row: maxR, col: maxC });
+  };
 
-/*
+  /*
 // 内部コピー用の保持データ（コピー元の起点座標も保持）
 const [copiedGrid, setCopiedGrid] = createSignal<{
   tsv: string;
@@ -1304,7 +1336,7 @@ const pasteSelection = async () => {
   const handleGridKeyDown = (e: KeyboardEvent) => {
     if (isEditing()) return;
 
-/*
+    /*
   // Ctrl+C / Cmd+C（コピー）
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
     e.preventDefault();
@@ -1320,52 +1352,51 @@ const pasteSelection = async () => {
   }
 */
 
-
-  // Ctrl+Z / Cmd+Z（Undo：元に戻す） / Ctrl+Shift+Z（Redo：やり直し）
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
-    e.preventDefault();
-    if (e.shiftKey) {
-      redo();
-    } else {
-      undo();
-    }
-    return;
-  }
-
-  // Ctrl+Y / Cmd+Y（Redo：やり直し）
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
-    e.preventDefault();
-    redo();
-    return;
-  }
-
-  // Ctrl+C / Ctrl+Shift+C（コピー）
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
-    e.preventDefault();
-    copySelection();
-    return;
-  }
-
-  // Ctrl+V（値・数式のみペースト） / Ctrl+Shift+V（書式も含めてペースト）
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
-    e.preventDefault();
-    pasteSelection(e.shiftKey);
-    return;
-  }
-
-  // Ctrl+X / Cmd+X（切り取り）
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "x") {
-    e.preventDefault();
-    pushHistory();
-    copySelection();
-    const { minRow, maxRow, minCol, maxCol } = selectionBounds();
-    for (let r = minRow; r <= maxRow; r++) {
-      for (let c = minCol; c <= maxCol; c++) {
-        rawCells.get(toCellId({ row: r, col: c }))?.[1]("");
+    // Ctrl+Z / Cmd+Z（Undo：元に戻す） / Ctrl+Shift+Z（Redo：やり直し）
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      if (e.shiftKey) {
+        redo();
+      } else {
+        undo();
       }
+      return;
     }
-    return;
-  }
+
+    // Ctrl+Y / Cmd+Y（Redo：やり直し）
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+      e.preventDefault();
+      redo();
+      return;
+    }
+
+    // Ctrl+C / Ctrl+Shift+C（コピー）
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+      e.preventDefault();
+      copySelection();
+      return;
+    }
+
+    // Ctrl+V（値・数式のみペースト） / Ctrl+Shift+V（書式も含めてペースト）
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
+      e.preventDefault();
+      pasteSelection(e.shiftKey);
+      return;
+    }
+
+    // Ctrl+X / Cmd+X（切り取り）
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "x") {
+      e.preventDefault();
+      pushHistory();
+      copySelection();
+      const { minRow, maxRow, minCol, maxCol } = selectionBounds();
+      for (let r = minRow; r <= maxRow; r++) {
+        for (let c = minCol; c <= maxCol; c++) {
+          rawCells.get(toCellId({ row: r, col: c }))?.[1]("");
+        }
+      }
+      return;
+    }
 
     switch (e.key) {
       case "ArrowUp":
@@ -1397,7 +1428,7 @@ const pasteSelection = async () => {
       case "Backspace":
       case "Delete": {
         e.preventDefault();
-	pushHistory();
+        pushHistory();
         const { minRow, maxRow, minCol, maxCol } = selectionBounds();
         for (let r = minRow; r <= maxRow; r++) {
           for (let c = minCol; c <= maxCol; c++) {
@@ -1414,6 +1445,252 @@ const pasteSelection = async () => {
         }
         break;
     }
+  };
+
+  const [freezeRows, setFreezeRows] = createSignal(0);
+  const [freezeCols, setFreezeCols] = createSignal(0);
+
+  // 固定エリアの合計高さ・合計幅（renderedRowHeights / renderedColWidths を合算）
+  const freezeHeight = createMemo(() => {
+    let h = 0;
+    for (let r = 0; r < freezeRows(); r++) h += renderedRowHeights[r][0]();
+    return h;
+  });
+
+  const freezeWidth = createMemo(() => {
+    let w = 0;
+    for (let c = 0; c < freezeCols(); c++) w += renderedColWidths[c][0]();
+    return w;
+  });
+
+  // 追加オーバーレイのRef
+  let topFreezeRef!: HTMLDivElement;
+  let leftFreezeRef!: HTMLDivElement;
+
+  // スクロール同期を拡張
+  const handleGridScroll = () => {
+    const { scrollLeft, scrollTop } = gridContainerRef;
+    if (colHeaderRef) colHeaderRef.scrollLeft = scrollLeft;
+    if (rowHeaderRef) rowHeaderRef.scrollTop = scrollTop;
+    if (topFreezeRef) topFreezeRef.scrollLeft = scrollLeft;
+    if (leftFreezeRef) leftFreezeRef.scrollTop = scrollTop;
+  };
+
+  //const renderCell = (r: number, c: number, isOverlay = false) => {
+  const renderCell = (
+    r: number,
+    c: number,
+    pane: "corner" | "top" | "left" | "body" = "body",
+  ) => {
+    const id = toCellId({ row: r, col: c });
+    const [getRaw, setRaw] = rawCells.get(id)!;
+    const [getStyle] = cellStyles.get(id)!;
+    const getComputed = computedCells.get(id)!;
+    const isSelected = () => activeCoord().row === r && activeCoord().col === c;
+    // 固定対象セルの場合はオーバーレイ側のみで編集UIを表示し、本体の隠しinputと競合させない
+    const isFrozenCell = () => r < freezeRows() || c < freezeCols();
+    //const isCellEditing = () =>
+    //  isSelected() && isEditing() && (isOverlay || !isFrozenCell());
+    const isTopMostPane = () => {
+      const inFrozenRow = r < freezeRows();
+      const inFrozenCol = c < freezeCols();
+      if (inFrozenRow && inFrozenCol) return pane === "corner";
+      if (inFrozenRow) return pane === "top";
+      if (inFrozenCol) return pane === "left";
+      return pane === "body";
+    };
+
+    const isCellEditing = () => isSelected() && isEditing() && isTopMostPane();
+
+    const isRefHighlighted = () => {
+      const b = refPreviewBounds();
+      return b
+        ? r >= b.minRow && r <= b.maxRow && c >= b.minCol && c <= b.maxCol
+        : false;
+    };
+
+    return (
+      <Show when={!hiddenCells().has(id)}>
+        <td
+          ref={(el) => {
+            if (pane === "body") cellRefs.set(id, el);
+          }}
+          rowSpan={merges()[id]?.rowspan ?? 1}
+          colSpan={merges()[id]?.colspan ?? 1}
+          onMouseDown={(e) => {
+            if (e.button !== 0) return;
+            const coord = { row: r, col: c };
+
+            const isFormulaMode =
+              isEditing() &&
+              (rawCells.get(activeId())?.[0]() ?? "").startsWith("=");
+
+            if (isFormulaMode && !isSelected()) {
+              e.preventDefault();
+              setRefDragStart(coord);
+              applyFormulaRef(coord, coord, true);
+              return;
+            }
+
+            if (isEditing() && !isSelected()) finishEditing();
+            if (e.shiftKey) {
+              setFocusCoord(coord);
+            } else {
+              setActiveCoord(coord);
+              setFocusCoord(coord);
+              setIsDragging(true);
+            }
+            gridContainerRef.focus();
+          }}
+          onMouseEnter={() => {
+            const refStart = refDragStart();
+            if (refStart) {
+              applyFormulaRef(refStart, { row: r, col: c }, false);
+              return;
+            }
+            if (isDragging()) setFocusCoord({ row: r, col: c });
+          }}
+          onDblClick={() => {
+            setActiveCoord({ row: r, col: c });
+            startEditing();
+          }}
+          style={{
+            "border-top": getStyle().borders.top || "1px solid #ccc",
+            "border-bottom": getStyle().borders.bottom,
+            "border-left": getStyle().borders.left || "1px solid #ccc",
+            "border-right": getStyle().borders.right,
+            outline: isSelected()
+              ? "2px solid #0066cc"
+              : isRefHighlighted()
+                ? "2px dashed #e67e22"
+                : "none",
+            "outline-offset": "-2px",
+            background:
+              isRefHighlighted() && !isSelected()
+                ? "#fff4e6"
+                : isInRange(r, c) && !isSelected()
+                  ? "#e8f2ff"
+                  : getStyle().bg,
+            padding: "4px",
+            height: `${rowHeights[r][0]()}px`,
+            width: `${colWidths[c][0]()}px`,
+            "box-sizing": "border-box",
+            overflow: "hidden",
+            "scroll-margin-top": `${freezeHeight() + 4}px`,
+            "scroll-margin-left": `${freezeWidth() + 4}px`,
+            "text-align": getStyle().align,
+            "vertical-align": getStyle().vAlign,
+            "white-space": getStyle().wrap ? "pre-wrap" : "nowrap",
+            "word-break": getStyle().wrap ? "break-word" : "normal",
+            "font-weight": getStyle().bold ? "bold" : "normal",
+            "font-size": `${getStyle().fontSize}px`,
+            "font-style": getStyle().italic ? "italic" : "normal",
+            "text-decoration":
+              [
+                getStyle().underline ? "underline" : "",
+                getStyle().strike ? "line-through" : "",
+              ]
+                .filter(Boolean)
+                .join(" ") || "none",
+            color: getStyle().color,
+          }}
+        >
+          {isCellEditing() ? (
+            getStyle().wrap ? (
+              <textarea
+                ref={(el) => {
+                  activeInputRef = el;
+                  setTimeout(() => el.focus(), 0);
+                }}
+                value={getRaw()}
+                onInput={(e) => {
+                  setRefSpan(null);
+                  setRefPreviewBounds(null);
+                  setRaw(e.currentTarget.value);
+                }}
+                onBlur={() => {
+                  if (!refDragStart()) finishEditing();
+                }}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "F4") {
+                    e.preventDefault();
+                    toggleAbsoluteRef(e.currentTarget);
+                  } else if (e.key === "Enter" && !e.altKey && !e.shiftKey) {
+                    e.preventDefault();
+                    finishEditing();
+                    moveSelection(1, 0);
+                  } else if (e.key === "Enter" && e.altKey) {
+                    e.preventDefault();
+                    const el = e.currentTarget;
+                    const pos = el.selectionStart;
+                    const val = getRaw();
+                    setRaw(
+                      val.slice(0, pos) + "\n" + val.slice(el.selectionEnd),
+                    );
+                    setTimeout(() => el.setSelectionRange(pos + 1, pos + 1), 0);
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    finishEditing(true);
+                  }
+                }}
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  border: "none",
+                  outline: "none",
+                  resize: "none",
+                  padding: 0,
+                  "font-family": "inherit",
+                  "font-size": `${getStyle().fontSize}px`,
+                }}
+              />
+            ) : (
+              <input
+                ref={(el) => {
+                  activeInputRef = el;
+                  setTimeout(() => el.focus(), 0);
+                }}
+                value={getRaw()}
+                onInput={(e) => {
+                  setRefSpan(null);
+                  setRefPreviewBounds(null);
+                  setRaw(e.currentTarget.value);
+                }}
+                onBlur={() => {
+                  if (!refDragStart()) finishEditing();
+                }}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "F4") {
+                    e.preventDefault();
+                    toggleAbsoluteRef(e.currentTarget);
+                  } else if (e.key === "Enter") {
+                    e.preventDefault();
+                    finishEditing();
+                    moveSelection(1, 0);
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    finishEditing(true);
+                  } else if (e.key === "Tab") {
+                    e.preventDefault();
+                    finishEditing();
+                    moveSelection(0, e.shiftKey ? -1 : 1);
+                  }
+                }}
+                style={{
+                  width: "100%",
+                  border: "none",
+                  outline: "none",
+                }}
+              />
+            )
+          ) : (
+            <span>{getComputed()}</span>
+          )}
+        </td>
+      </Show>
+    );
   };
 
   return (
@@ -1710,12 +1987,64 @@ const pasteSelection = async () => {
         <button onClick={() => mergeCells(1, 1)}>結合解除</button>
 
         <span style={{ color: "#ccc" }}>|</span>
-<button onClick={undo} disabled={undoStack().length === 0}>
-  元に戻す ({undoStack().length})
-</button>
-<button onClick={redo} disabled={redoStack().length === 0}>
-  やり直し ({redoStack().length})
-</button>
+
+        {/* ウィンドウ枠の固定UI */}
+        <button
+          onClick={() => {
+            if (freezeRows() > 0 || freezeCols() > 0) {
+              setFreezeRows(0);
+              setFreezeCols(0);
+            } else {
+              // A1セル選択時はデフォルトで1行目・1列目を固定、それ以外は選択セルの左上を固定
+              const { row, col } = activeCoord();
+              setFreezeRows(row === 0 && col === 0 ? 1 : row);
+              setFreezeCols(row === 0 && col === 0 ? 1 : col);
+            }
+            gridContainerRef.focus();
+          }}
+          style={{
+            background:
+              freezeRows() > 0 || freezeCols() > 0 ? "#d0e4ff" : "#f4f4f4",
+          }}
+        >
+          {freezeRows() > 0 || freezeCols() > 0 ? "固定解除" : "選択位置で固定"}
+        </button>
+
+        <button
+          onClick={() => {
+            setFreezeRows(freezeRows() === 1 && freezeCols() === 0 ? 0 : 1);
+            setFreezeCols(0);
+            gridContainerRef.focus();
+          }}
+          style={{
+            background:
+              freezeRows() === 1 && freezeCols() === 0 ? "#d0e4ff" : "#f4f4f4",
+          }}
+        >
+          先頭行固定
+        </button>
+
+        <button
+          onClick={() => {
+            setFreezeRows(0);
+            setFreezeCols(freezeCols() === 1 && freezeRows() === 0 ? 0 : 1);
+            gridContainerRef.focus();
+          }}
+          style={{
+            background:
+              freezeCols() === 1 && freezeRows() === 0 ? "#d0e4ff" : "#f4f4f4",
+          }}
+        >
+          先頭列固定
+        </button>
+
+        <span style={{ color: "#ccc" }}>|</span>
+        <button onClick={undo} disabled={undoStack().length === 0}>
+          元に戻す ({undoStack().length})
+        </button>
+        <button onClick={redo} disabled={redoStack().length === 0}>
+          やり直し ({redoStack().length})
+        </button>
 
         <span style={{ color: "#ccc" }}>|</span>
 
@@ -1740,7 +2069,6 @@ const pasteSelection = async () => {
         </label>
       </div>
 
-
       {/* 4分割オーバーレイ構造のスプレッドシート本体 */}
       <div
         style={{
@@ -1763,9 +2091,66 @@ const pasteSelection = async () => {
             "border-right": "1px solid #ccc",
             "border-bottom": "1px solid #ccc",
             "box-sizing": "border-box",
-            "z-index": 3,
+            "z-index": 6,
           }}
         />
+        {/* 2-A. 固定列ヘッダーオーバーレイ（横スクロールしない固定列見出し） */}
+        <Show when={freezeCols() > 0}>
+          <div
+            style={{
+              position: "absolute",
+              top: 0,
+              left: "40px",
+              width: `${freezeWidth()}px`,
+              height: "24px",
+              overflow: "hidden",
+              background: "#e8ecf2",
+              "border-bottom": "1px solid #ccc",
+              "box-sizing": "border-box",
+              "z-index": 6,
+            }}
+          >
+            <div
+              style={{ display: "flex", width: "max-content", height: "100%" }}
+            >
+              <For each={Array.from({ length: freezeCols() }, (_, c) => c)}>
+                {(c) => (
+                  <div
+                    style={{
+                      position: "relative",
+                      width: `${renderedColWidths[c][0]()}px`,
+                      height: "100%",
+                      "border-right":
+                        c === freezeCols() - 1
+                          ? "2px solid #888"
+                          : "1px solid #ccc",
+                      "box-sizing": "border-box",
+                      display: "flex",
+                      "align-items": "center",
+                      "justify-content": "center",
+                      "font-weight": "bold",
+                      "font-size": "13px",
+                    }}
+                  >
+                    {String.fromCharCode(65 + c)}
+                    {/* 列幅リサイズハンドル */}
+                    <div
+                      onMouseDown={(e) => startColResize(c, e)}
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        right: 0,
+                        width: "5px",
+                        height: "100%",
+                        cursor: "col-resize",
+                      }}
+                    />
+                  </div>
+                )}
+              </For>
+            </div>
+          </div>
+        </Show>
 
         {/* 2. 上部の列ヘッダーオーバーレイ（A, B, C...） */}
         <div
@@ -1780,19 +2165,28 @@ const pasteSelection = async () => {
             background: "#f4f4f4",
             "border-bottom": "1px solid #ccc",
             "box-sizing": "border-box",
-            "z-index": 2,
+            "z-index": 5,
           }}
         >
-          <div style={{ display: "flex", width: "max-content", height: "100%" }}>
+          <div
+            style={{ display: "flex", width: "max-content", height: "100%" }}
+          >
             <For each={Array.from({ length: COLS }, (_, c) => c)}>
               {(c) => (
                 <div
                   style={{
                     position: "relative",
                     //width: `${colWidths[c][0]()}px`,
-		    width: `${renderedColWidths[c][0]()}px`,
+                    width: `${renderedColWidths[c][0]()}px`,
                     height: "100%",
-                    "border-right": "1px solid #ccc",
+                    // ▼ 固定列の右端に太線（2px solid #888）を表示
+                    "border-right":
+                      c === freezeCols() - 1
+                        ? "2px solid #888"
+                        : "1px solid #ccc",
+                    // ▼ 固定範囲内のヘッダー背景を少しだけ濃くして視覚化（任意）
+                    background: c < freezeCols() ? "#e8ecf2" : "transparent",
+                    //"border-right": "1px solid #ccc",
                     "box-sizing": "border-box",
                     display: "flex",
                     "align-items": "center",
@@ -1822,6 +2216,61 @@ const pasteSelection = async () => {
           </div>
         </div>
 
+        {/* 3-A. 固定行ヘッダーオーバーレイ（縦スクロールしない固定行番号） */}
+        <Show when={freezeRows() > 0}>
+          <div
+            style={{
+              position: "absolute",
+              top: "24px",
+              left: 0,
+              width: "40px",
+              height: `${freezeHeight()}px`,
+              overflow: "hidden",
+              background: "#e8ecf2",
+              "border-right": "1px solid #ccc",
+              "box-sizing": "border-box",
+              "z-index": 6,
+            }}
+          >
+            <div style={{ width: "100%", height: "max-content" }}>
+              <For each={Array.from({ length: freezeRows() }, (_, r) => r)}>
+                {(r) => (
+                  <div
+                    style={{
+                      position: "relative",
+                      width: "100%",
+                      height: `${renderedRowHeights[r][0]()}px`,
+                      "border-bottom":
+                        r === freezeRows() - 1
+                          ? "2px solid #888"
+                          : "1px solid #ccc",
+                      "box-sizing": "border-box",
+                      display: "flex",
+                      "align-items": "center",
+                      "justify-content": "center",
+                      "font-size": "13px",
+                    }}
+                  >
+                    {r + 1}
+                    {/* 行高リサイズハンドル */}
+                    <div
+                      onMouseDown={(e) => startRowResize(r, e)}
+                      style={{
+                        position: "absolute",
+                        bottom: 0,
+                        left: 0,
+                        width: "100%",
+                        height: "5px",
+                        cursor: "row-resize",
+                      }}
+                    />
+                  </div>
+                )}
+              </For>
+            </div>
+          </div>
+        </Show>
+
         {/* 3. 左部の行番号オーバーレイ（1, 2, 3...） */}
         <div
           ref={rowHeaderRef}
@@ -1835,7 +2284,7 @@ const pasteSelection = async () => {
             background: "#f4f4f4",
             "border-right": "1px solid #ccc",
             "box-sizing": "border-box",
-            "z-index": 2,
+            "z-index": 5,
           }}
         >
           <div style={{ width: "100%", height: "max-content" }}>
@@ -1846,8 +2295,15 @@ const pasteSelection = async () => {
                     position: "relative",
                     width: "100%",
                     //height: `${rowHeights[r][0]()}px`,
-		    height: `${renderedRowHeights[r][0]()}px`,
-                    "border-bottom": "1px solid #ccc",
+                    height: `${renderedRowHeights[r][0]()}px`,
+                    //"border-bottom": "1px solid #ccc",
+                    // ▼ 固定行の下端に太線（2px solid #888）を表示
+                    "border-bottom":
+                      r === freezeRows() - 1
+                        ? "2px solid #888"
+                        : "1px solid #ccc",
+                    // ▼ 固定範囲内のヘッダー背景を少しだけ濃くして視覚化（任意）
+                    background: r < freezeRows() ? "#e8ecf2" : "transparent",
                     "box-sizing": "border-box",
                     display: "flex",
                     "align-items": "center",
@@ -1876,6 +2332,154 @@ const pasteSelection = async () => {
           </div>
         </div>
 
+        {/* 4-A. 左上固定セルオーバーレイ（行・列ともに固定） */}
+        <Show when={freezeRows() > 0 && freezeCols() > 0}>
+          <div
+            style={{
+              position: "absolute",
+              top: "24px",
+              left: "40px",
+              width: `${freezeWidth()}px`,
+              height: `${freezeHeight()}px`,
+              overflow: "hidden",
+              "border-right": "2px solid #888",
+              "border-bottom": "2px solid #888",
+              "box-sizing": "border-box",
+              "z-index": 4,
+              background: "#fff",
+            }}
+          >
+            <table
+              style={{
+                "border-collapse": "collapse",
+                "table-layout": "fixed",
+                width: "max-content",
+                "margin-top": "-1px",
+                "margin-left": "-1px",
+              }}
+            >
+              <colgroup>
+                <For each={Array.from({ length: freezeCols() }, (_, c) => c)}>
+                  {(c) => (
+                    <col style={{ width: `${renderedColWidths[c][0]()}px` }} />
+                  )}
+                </For>
+              </colgroup>
+              <tbody>
+                <For each={Array.from({ length: freezeRows() }, (_, r) => r)}>
+                  {(r) => (
+                    <tr style={{ height: `${renderedRowHeights[r][0]()}px` }}>
+                      <For
+                        each={Array.from({ length: freezeCols() }, (_, c) => c)}
+                      >
+                        {(c) => renderCell(r, c, "corner")}
+                      </For>
+                    </tr>
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </div>
+        </Show>
+
+        {/* 4-B. 上部固定行オーバーレイ（横スクロール同期） */}
+        <Show when={freezeRows() > 0}>
+          <div
+            ref={topFreezeRef}
+            style={{
+              position: "absolute",
+              top: "24px",
+              left: "40px",
+              right: 0,
+              height: `${freezeHeight()}px`,
+              overflow: "hidden",
+              "border-bottom": "2px solid #888",
+              "box-sizing": "border-box",
+              "z-index": 3,
+              background: "#fff",
+            }}
+          >
+            <table
+              style={{
+                "border-collapse": "collapse",
+                "table-layout": "fixed",
+                width: "max-content",
+                "margin-top": "-1px",
+                "margin-left": "-1px",
+              }}
+            >
+              <colgroup>
+                <For each={Array.from({ length: COLS }, (_, c) => c)}>
+                  {(c) => (
+                    <col style={{ width: `${renderedColWidths[c][0]()}px` }} />
+                  )}
+                </For>
+              </colgroup>
+              <tbody>
+                <For each={Array.from({ length: freezeRows() }, (_, r) => r)}>
+                  {(r) => (
+                    <tr style={{ height: `${renderedRowHeights[r][0]()}px` }}>
+                      <For each={Array.from({ length: COLS }, (_, c) => c)}>
+                        {(c) => renderCell(r, c, "top")}
+                      </For>
+                    </tr>
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </div>
+        </Show>
+
+        {/* 4-C. 左部固定列オーバーレイ（縦スクロール同期） */}
+        <Show when={freezeCols() > 0}>
+          <div
+            ref={leftFreezeRef}
+            style={{
+              position: "absolute",
+              top: "24px",
+              left: "40px",
+              bottom: 0,
+              width: `${freezeWidth()}px`,
+              overflow: "hidden",
+              "border-right": "2px solid #888",
+              "box-sizing": "border-box",
+              "z-index": 3,
+              background: "#fff",
+            }}
+          >
+            <table
+              style={{
+                "border-collapse": "collapse",
+                "table-layout": "fixed",
+                width: "max-content",
+                "margin-top": "-1px",
+                "margin-left": "-1px",
+              }}
+            >
+              <colgroup>
+                <For each={Array.from({ length: freezeCols() }, (_, c) => c)}>
+                  {(c) => (
+                    <col style={{ width: `${renderedColWidths[c][0]()}px` }} />
+                  )}
+                </For>
+              </colgroup>
+              <tbody>
+                <For each={Array.from({ length: ROWS }, (_, r) => r)}>
+                  {(r) => (
+                    <tr style={{ height: `${renderedRowHeights[r][0]()}px` }}>
+                      <For
+                        each={Array.from({ length: freezeCols() }, (_, c) => c)}
+                      >
+                        {(c) => renderCell(r, c, "left")}
+                      </For>
+                    </tr>
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </div>
+        </Show>
+
         {/* ▼ ここに後半（4. データグリッド本体）を貼り付け */}
         {/* 4. データグリッド本体（スクロール領域・キーボード受付） */}
         <div
@@ -1898,11 +2502,10 @@ const pasteSelection = async () => {
               "border-collapse": "collapse",
               "table-layout": "fixed",
               width: "max-content",
-              "margin-top": "-1px",   // ← 追加（列ヘッダーとの2px重複を1pxに重ねる）
-              "margin-left": "-1px",  // ← 追加（行ヘッダーとの2px重複を1pxに重ねる）
+              "margin-top": "-1px", // ← 追加（列ヘッダーとの2px重複を1pxに重ねる）
+              "margin-left": "-1px", // ← 追加（行ヘッダーとの2px重複を1pxに重ねる）
             }}
           >
-
             <colgroup>
               <For each={Array.from({ length: COLS }, (_, c) => c)}>
                 {(c) => (
@@ -1918,262 +2521,9 @@ const pasteSelection = async () => {
             <tbody>
               <For each={Array.from({ length: ROWS }, (_, r) => r)}>
                 {(r) => (
-                  <tr
-                    data-row-idx={r}
-		    ref={(el) => rowObserver.observe(el)}
-		  >
+                  <tr data-row-idx={r} ref={(el) => rowObserver.observe(el)}>
                     <For each={Array.from({ length: COLS }, (_, c) => c)}>
-                      {(c) => {
-                        const id = toCellId({ row: r, col: c });
-                        const [getRaw, setRaw] = rawCells.get(id)!;
-                        const [getStyle] = cellStyles.get(id)!;
-
-                        const getComputed = computedCells.get(id)!;
-                        const isSelected = () =>
-                          activeCoord().row === r && activeCoord().col === c;
-                        const isCellEditing = () => isSelected() && isEditing();
-
-const isRefHighlighted = () => {
-  const b = refPreviewBounds();
-  return b ? r >= b.minRow && r <= b.maxRow && c >= b.minCol && c <= b.maxCol : false;
-};
-
-
-                        return (
-                          <Show when={!hiddenCells().has(id)}>
-                            <td
-                              ref={(el) => cellRefs.set(id, el)}
-                              rowSpan={merges()[id]?.rowspan ?? 1}
-                              colSpan={merges()[id]?.colspan ?? 1}
-			      /*
-                              onMouseDown={(e) => {
-                                if (e.button !== 0) return;
-                                if (isEditing() && !isSelected()) finishEditing();
-                                const coord = { row: r, col: c };
-                                if (e.shiftKey) {
-                                  setFocusCoord(coord);
-                                } else {
-                                  setActiveCoord(coord);
-                                  setFocusCoord(coord);
-                                  setIsDragging(true);
-                                }
-                                gridContainerRef.focus();
-                              }}
-                              onMouseEnter={() => {
-                                if (isDragging())
-                                  setFocusCoord({ row: r, col: c });
-                              }}
-*/
-                              onMouseDown={(e) => {
-                                if (e.button !== 0) return;
-                                const coord = { row: r, col: c };
-
-                                // 数式編集中（"="始まり）に他セルをクリックした場合はセル参照を挿入
-                                const isFormulaMode =
-                                  isEditing() &&
-                                  (rawCells.get(activeId())?.[0]() ?? "").startsWith("=");
-
-                                if (isFormulaMode && !isSelected()) {
-                                  e.preventDefault(); // inputのblur（編集終了）を防ぐ
-                                  setRefDragStart(coord);
-                                  applyFormulaRef(coord, coord, true);
-                                  return;
-                                }
-
-                                if (isEditing() && !isSelected()) finishEditing();
-                                if (e.shiftKey) {
-                                  setFocusCoord(coord);
-                                } else {
-                                  setActiveCoord(coord);
-                                  setFocusCoord(coord);
-                                  setIsDragging(true);
-                                }
-                                gridContainerRef.focus();
-                              }}
-                              onMouseEnter={() => {
-                                const refStart = refDragStart();
-                                if (refStart) {
-                                  applyFormulaRef(refStart, { row: r, col: c }, false);
-                                  return;
-                                }
-                                if (isDragging())
-                                  setFocusCoord({ row: r, col: c });
-                              }}
-
-                              onDblClick={() => {
-                                setActiveCoord({ row: r, col: c });
-                                startEditing();
-                              }}
-                              style={{
-                                "border-top":
-                                  getStyle().borders.top || "1px solid #ccc",
-                                "border-bottom": getStyle().borders.bottom,
-                                "border-left":
-                                  getStyle().borders.left || "1px solid #ccc",
-                                "border-right": getStyle().borders.right,
-
-
-// <td> の style 内（outline と background の部分を差し替え）
-outline: isSelected()
-  ? "2px solid #0066cc"
-  : isRefHighlighted()
-    ? "2px dashed #e67e22"
-    : "none",
-"outline-offset": "-2px",
-background:
-  isRefHighlighted() && !isSelected()
-    ? "#fff4e6"
-    : isInRange(r, c) && !isSelected()
-      ? "#e8f2ff"
-      : getStyle().bg,
-
-                                padding: "4px",
-                                height: `${rowHeights[r][0]()}px`,
-                                width: `${colWidths[c][0]()}px`,
-                                "box-sizing": "border-box",
-                                overflow: "hidden",
-                                "scroll-margin-top": "4px",
-                                "scroll-margin-left": "4px",
-                                "text-align": getStyle().align,
-                                "vertical-align": getStyle().vAlign,
-                                "white-space": getStyle().wrap
-                                  ? "pre-wrap"
-                                  : "nowrap",
-                                "word-break": getStyle().wrap
-                                  ? "break-word"
-                                  : "normal",
-                                "font-weight": getStyle().bold
-                                  ? "bold"
-                                  : "normal",
-                                "font-size": `${getStyle().fontSize}px`,
-                                "font-style": getStyle().italic
-                                  ? "italic"
-                                  : "normal",
-                                "text-decoration":
-                                  [
-                                    getStyle().underline ? "underline" : "",
-                                    getStyle().strike ? "line-through" : "",
-                                  ]
-                                    .filter(Boolean)
-                                    .join(" ") || "none",
-                                color: getStyle().color,
-                              }}
-                            >
-                              {/* ▼ ここに後半-B（セル内部の表示・編集UI）を貼り付け */}
-                              {isCellEditing() ? (
-                                getStyle().wrap ? (
-<textarea
-  ref={(el) => {
-    activeInputRef = el;
-    setTimeout(() => el.focus(), 0);
-  }}
-  value={getRaw()}
-  onInput={(e) => {
-    setRefSpan(null);
-    setRefPreviewBounds(null);
-    setRaw(e.currentTarget.value);
-  }}
-  onBlur={() => {
-    if (!refDragStart()) finishEditing();
-  }}
-
-                                    onKeyDown={(e) => {
-                                      e.stopPropagation();
-  if (e.key === "F4") {
-    e.preventDefault();
-    toggleAbsoluteRef(e.currentTarget);
-  } else if (
-    e.key === "Enter" &&
-    !e.altKey &&
-    !e.shiftKey
-  ) {
-                                        e.preventDefault();
-                                        finishEditing();
-                                        moveSelection(1, 0);
-                                      } else if (e.key === "Enter" && e.altKey) {
-                                        e.preventDefault();
-                                        const el = e.currentTarget;
-                                        const pos = el.selectionStart;
-                                        const val = getRaw();
-                                        setRaw(
-                                          val.slice(0, pos) +
-                                            "\n" +
-                                            val.slice(el.selectionEnd),
-                                        );
-                                        setTimeout(
-                                          () =>
-                                            el.setSelectionRange(
-                                              pos + 1,
-                                              pos + 1,
-                                            ),
-                                          0,
-                                        );
-                                      } else if (e.key === "Escape") {
-                                        e.preventDefault();
-                                        finishEditing(true);
-                                      }
-                                    }}
-                                    style={{
-                                      width: "100%",
-                                      height: "100%",
-                                      border: "none",
-                                      outline: "none",
-                                      resize: "none",
-                                      padding: 0,
-                                      "font-family": "inherit",
-                                      "font-size": `${getStyle().fontSize}px`,
-                                    }}
-                                  />
-                                ) : (
-<input
-  ref={(el) => {
-    activeInputRef = el;
-    setTimeout(() => el.focus(), 0);
-  }}
-  value={getRaw()}
-  onInput={(e) => {
-    setRefSpan(null);
-    setRefPreviewBounds(null);
-    setRaw(e.currentTarget.value);
-  }}
-  onBlur={() => {
-    if (!refDragStart()) finishEditing();
-  }}
-
-
-                                    onKeyDown={(e) => {
-                                      e.stopPropagation();
-  if (e.key === "F4") {
-    e.preventDefault();
-    toggleAbsoluteRef(e.currentTarget);
-  } else if (e.key === "Enter") {
-                                        e.preventDefault();
-                                        finishEditing();
-                                        moveSelection(1, 0);
-                                      } else if (e.key === "Escape") {
-                                        e.preventDefault();
-                                        finishEditing(true);
-                                      } else if (e.key === "Tab") {
-                                        e.preventDefault();
-                                        finishEditing();
-                                        moveSelection(0, e.shiftKey ? -1 : 1);
-                                      }
-                                    }}
-                                    style={{
-                                      width: "100%",
-                                      border: "none",
-                                      outline: "none",
-                                    }}
-                                  />
-                                )
-
-                              ) : (
-                                <span>{getComputed()}</span>
-                              )}
-                            </td>
-                          </Show>
-                        );
-                      }}
+                      {(c) => renderCell(r, c, "body")}
                     </For>
                   </tr>
                 )}
@@ -2185,6 +2535,3 @@ background:
     </div>
   );
 }
-
-
-

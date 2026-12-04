@@ -13,3 +13,8 @@
 • 範囲選択（Shift + 矢印キー / マウスドラッグ）とクリップボード（Ctrl+C / Ctrl+V）
 • スクロール追従（グリッドが大きい場合に矢印キーで画面外へ移動した際の自動スクロール）
 • Undo / Redo（Ctrl+Z / Ctrl+Y）の履歴管理
+
+
+
+Spreadsheet.tsx.old34   Freeze未実装最終版
+Spreadsheet.tsx.old35   Freeze実装初期版

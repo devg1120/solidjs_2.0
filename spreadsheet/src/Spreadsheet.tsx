@@ -1,6 +1,6 @@
 //import { createSignal, createMemo, createEffect, For, Show } from "solid-js";
 import { createSignal, createMemo, createEffect, createProjection, For, Show } from "solid-js";
-
+import { onCleanup } from "solid-js";
 
 type Coord = { row: number; col: number };
 
@@ -35,6 +35,7 @@ type SheetSnapshot = {
 
 type MergeSpan = { rowspan: number; colspan: number };
 
+/*
 // 数値座標 -> セルID (例: {row: 0, col: 0} -> "A1")
 const toCellId = ({ row, col }: Coord) =>
   `${String.fromCharCode(65 + col)}${row + 1}`;
@@ -45,6 +46,41 @@ const fromCellId = (id: string): Coord => {
   if (!match) return { row: 0, col: 0 };
   return {
     col: match[1].charCodeAt(0) - 65,
+    row: Number(match[2]) - 1,
+  };
+};
+*/
+
+// 0-based の列番号 -> 列記号 (例: 0 -> "A", 25 -> "Z", 26 -> "AA", 27 -> "AB")
+const colToLetters = (col: number): string => {
+  let letters = "";
+  let n = col;
+  while (n >= 0) {
+    letters = String.fromCharCode((n % 26) + 65) + letters;
+    n = Math.floor(n / 26) - 1;
+  }
+  return letters;
+};
+
+// 列記号 -> 0-based の列番号 (例: "A" -> 0, "Z" -> 25, "AA" -> 26, "AB" -> 27)
+const lettersToCol = (letters: string): number => {
+  let col = 0;
+  for (let i = 0; i < letters.length; i++) {
+    col = col * 26 + (letters.charCodeAt(i) - 64);
+  }
+  return col - 1;
+};
+
+// 数値座標 -> セルID (例: {row: 0, col: 26} -> "AA1")
+const toCellId = ({ row, col }: Coord) =>
+  `${colToLetters(col)}${row + 1}`;
+
+// "AA1" -> { row: 0, col: 26 }
+const fromCellId = (id: string): Coord => {
+  const match = id.match(/^([A-Z]+)([0-9]+)$/);
+  if (!match) return { row: 0, col: 0 };
+  return {
+    col: lettersToCol(match[1]),
     row: Number(match[2]) - 1,
   };
 };
@@ -83,7 +119,8 @@ const getNumericValues = (
 
 export function Spreadsheet() {
   const ROWS = 40;
-  const COLS = 20;
+  //const COLS = 20;
+  const COLS = 50;
 
   // グリッドコンテナの参照（フォーカス復帰・スクロール同期用）
   let gridContainerRef!: HTMLDivElement;
@@ -234,16 +271,6 @@ export function Spreadsheet() {
       const fnRegex =
         /\b(SUM|AVERAGE|MAX|MIN|COUNT|COUNTA|SUMIF|COUNTIF|VLOOKUP|IF|IFERROR|AND|OR|NOT|ROUND|ROUNDUP|ROUNDDOWN|ABS|CONCAT)\(([^()]*)\)/i;
 
-      while (fnRegex.test(body)) {
-        body = body.replace(fnRegex, (_, rawFn: string, argsStr: string) => {
-          const fn = rawFn.toUpperCase();
-          const args = splitArgs(argsStr);
-
-          // ▼ ステップ 2/3（条件・数値・文字列関数）をここに貼り付け
-
-          // ▼ ステップ 3/3（集計関数 SUM〜COUNTIF）をここに貼り付け
-
-          // 引数内の単一セル参照と演算子（=, <>）をJS評価可能な式に変換するミニヘルパー
           const evalExprArg = (sub: string) => {
             const replaced = sub.replace(
               /"[^"]*"|\$?([A-Z]+)\$?([0-9]+)\b/g,
@@ -259,6 +286,11 @@ export function Spreadsheet() {
               .replace(/(?<![<>!=])=(?!=)/g, "===");
             return new Function(`return (${jsCond})`)();
           };
+      while (fnRegex.test(body)) {
+        body = body.replace(fnRegex, (_, rawFn: string, argsStr: string) => {
+          const fn = rawFn.toUpperCase();
+          const args = splitArgs(argsStr);
+
 
           if (fn === "AND" || fn === "OR") {
             const flags = args.map((a) => Boolean(evalExprArg(a)));
@@ -453,76 +485,6 @@ export function Spreadsheet() {
     }
   };
 
-  //# ######################################################################
-
-  // 数式評価エンジン（$付き絶対参照・#REF!対応）
-  const evaluateFormula__ = (selfId: string, expr: string): string | number => {
-    if (!expr.startsWith("=")) {
-      const num = Number(expr);
-      return expr !== "" && !isNaN(num) ? num : expr;
-    }
-    if (expr.includes("#REF!")) {
-      return "#REF!";
-    }
-    if (hasCycle(selfId)) {
-      return "#CYCLE!";
-    }
-
-    try {
-      let body = expr.slice(1).trim();
-
-      // 1. 関数（SUM, AVERAGE, MAX, MIN, COUNT）を先に計算して数値に置換
-      body = body.replace(
-        /\b(SUM|AVERAGE|MAX|MIN|COUNT)\(([^()]+)\)/gi,
-        (_, fnName: string, argsStr: string) => {
-          const nums: number[] = [];
-          for (const part of argsStr.split(",")) {
-            // 計算前に "$" を取り除いて正規のセルID（"A1"など）に揃える
-            const token = part.trim().replace(/\$/g, "");
-            const ids = token.includes(":")
-              ? expandRange(
-                  token.split(":")[0].trim(),
-                  token.split(":")[1].trim(),
-                )
-              : [token];
-
-            for (const id of ids) {
-              const v = computedCells.get(id)?.();
-              if (typeof v === "number" && !isNaN(v)) nums.push(v);
-            }
-          }
-
-          const fn = fnName.toUpperCase();
-          if (fn === "SUM") return String(nums.reduce((a, b) => a + b, 0));
-          if (fn === "AVERAGE")
-            return nums.length
-              ? String(nums.reduce((a, b) => a + b, 0) / nums.length)
-              : "0";
-          if (fn === "MAX")
-            return nums.length ? String(Math.max(...nums)) : "0";
-          if (fn === "MIN")
-            return nums.length ? String(Math.min(...nums)) : "0";
-          if (fn === "COUNT") return String(nums.length);
-          return "0";
-        },
-      );
-
-      // 2. 残った単一セル参照（=SUM($A$1:A3)+$B$1 の $B$1 など）を値に置換
-      // 文字列リテラル("...")は保護しつつ、$付きセル参照を置換
-      const parsed = body.replace(
-        /"[^"]*"|\$?([A-Z]+)\$?([0-9]+)\b/g,
-        (match, col, row) => {
-          if (match.startsWith('"')) return match;
-          const val = computedCells.get(`${col}${row}`)?.();
-          return typeof val === "number" ? String(val) : `"${val ?? ""}"`;
-        },
-      );
-
-      return new Function(`return (${parsed})`)();
-    } catch {
-      return "#ERROR!";
-    }
-  };
 
   for (const [id, [getRaw]] of rawCells.entries()) {
     computedCells.set(
@@ -704,6 +666,11 @@ export function Spreadsheet() {
       cellRefs.get(id)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     },
   );
+
+onCleanup(() => {
+  colObserver.disconnect();
+  rowObserver.disconnect();
+});
 
   // 2.5 列幅の状態管理（初期値 100px）
   const colWidths = Array.from({ length: COLS }, () => createSignal(100));
@@ -1572,26 +1539,131 @@ const pasteSelection = async () => {
     gridContainerRef.focus();
   };
 
-  /*
-  // 分割（Split）の ON / OFF 切り替え（ON時は中央 50% / 50% で分割）
-  const toggleSplit = () => {
-    if (splitX() > 0 || splitY() > 0) {
-      // すでに分割中なら解除（OFF）
+  // 縦分割（左右分割）の ON / OFF
+  const toggleSplitX = () => {
+    if (splitX() > 0) {
       setSplitX(0);
-      setSplitY(0);
-      setActivePane("body");
+      if (splitY() === 0) setActivePane("body");
     } else {
-      // 未分割なら Freeze を解除して中央（50% / 50%）で分割（ON）
       setFreezeRows(0);
       setFreezeCols(0);
       const halfW = Math.floor(gridContainerRef.clientWidth / 2);
-      const halfH = Math.floor(gridContainerRef.clientHeight / 2);
       setSplitX(halfW);
-      setSplitY(halfH);
+
+      queueMicrotask(() => {
+        const { scrollLeft, scrollTop } = gridContainerRef;
+        if (leftFreezeRef) {
+          leftFreezeRef.scrollLeft = scrollLeft;
+          leftFreezeRef.scrollTop = scrollTop;
+        }
+        if (cornerSplitRef) {
+          cornerSplitRef.scrollLeft = scrollLeft;
+          cornerSplitRef.scrollTop = scrollTop;
+        }
+        if (topColHeaderRef) topColHeaderRef.scrollLeft = scrollLeft;
+      });
     }
     gridContainerRef.focus();
   };
-*/
+
+  // 横分割（上下分割）の ON / OFF
+  const toggleSplitY = () => {
+    if (splitY() > 0) {
+      setSplitY(0);
+      if (splitX() === 0) setActivePane("body");
+    } else {
+      setFreezeRows(0);
+      setFreezeCols(0);
+      const halfH = Math.floor(gridContainerRef.clientHeight / 2);
+      setSplitY(halfH);
+
+      queueMicrotask(() => {
+        const { scrollLeft, scrollTop } = gridContainerRef;
+        if (topFreezeRef) {
+          topFreezeRef.scrollLeft = scrollLeft;
+          topFreezeRef.scrollTop = scrollTop;
+        }
+        if (cornerSplitRef) {
+          cornerSplitRef.scrollLeft = scrollLeft;
+          cornerSplitRef.scrollTop = scrollTop;
+        }
+        if (leftRowHeaderRef) leftRowHeaderRef.scrollTop = scrollTop;
+      });
+    }
+    gridContainerRef.focus();
+  };
+
+  // アクティブセル基準の分割（Excel準拠：セルの左上境界で分割。A1選択時は50%分割）
+  const toggleSplitAtActive = () => {
+    if (splitX() > 0 || splitY() > 0) {
+      setSplitX(0);
+      setSplitY(0);
+      setActivePane("body");
+      gridContainerRef.focus();
+      return;
+    }
+
+    setFreezeRows(0);
+    setFreezeCols(0);
+
+    const { row, col } = activeCoord();
+    const { scrollLeft, scrollTop, clientWidth, clientHeight } = gridContainerRef;
+
+    // A1セル選択時は中央（50% / 50%）で4分割
+    if (row === 0 && col === 0) {
+      setSplitX(Math.floor(clientWidth / 2));
+      setSplitY(Math.floor(clientHeight / 2));
+    } else {
+      // 選択セルの左端・上端のコンテンツ座標を計算し、現在のスクロール位置を引いてビューポート上の境界位置を算出
+      let cellLeft = 0;
+      for (let c = 0; c < col; c++) cellLeft += renderedColWidths[c][0]();
+
+      let cellTop = 0;
+      for (let r = 0; r < row; r++) cellTop += renderedRowHeights[r][0]();
+
+      const viewX = cellLeft - scrollLeft;
+      const viewY = cellTop - scrollTop;
+
+      // 画面内に収まっている場合のみその位置で分割（1列目なら横分割のみ、1行目なら縦分割のみ）
+      const nextX =
+        col > 0 && viewX >= 20 && viewX <= clientWidth - 20
+          ? viewX
+          : col > 0
+            ? Math.floor(clientWidth / 2)
+            : 0;
+
+      const nextY =
+        row > 0 && viewY >= 20 && viewY <= clientHeight - 20
+          ? viewY
+          : row > 0
+            ? Math.floor(clientHeight / 2)
+            : 0;
+
+      setSplitX(nextX);
+      setSplitY(nextY);
+    }
+
+    // 新規マウントされた分割ペイン・ヘッダーに現在のスクロール位置を同期
+    queueMicrotask(() => {
+      if (topFreezeRef) {
+        topFreezeRef.scrollLeft = scrollLeft;
+        topFreezeRef.scrollTop = scrollTop;
+      }
+      if (leftFreezeRef) {
+        leftFreezeRef.scrollLeft = scrollLeft;
+        leftFreezeRef.scrollTop = scrollTop;
+      }
+      if (cornerSplitRef) {
+        cornerSplitRef.scrollLeft = scrollLeft;
+        cornerSplitRef.scrollTop = scrollTop;
+      }
+      if (topColHeaderRef) topColHeaderRef.scrollLeft = scrollLeft;
+      if (leftRowHeaderRef) leftRowHeaderRef.scrollTop = scrollTop;
+    });
+
+    gridContainerRef.focus();
+  };
+
 
   let topFreezeRef!: HTMLDivElement;
   let leftFreezeRef!: HTMLDivElement;
@@ -1678,14 +1750,19 @@ const pasteSelection = async () => {
 
 
     const isFrozenCell = () => r < freezeRows() || c < freezeCols();
-    const isTopMostPane = () => {
-      const inFrozenRow = r < freezeRows();
-      const inFrozenCol = c < freezeCols();
-      if (inFrozenRow && inFrozenCol) return pane === "corner";
-      if (inFrozenRow) return pane === "top";
-      if (inFrozenCol) return pane === "left";
-      return pane === "body";
-    };
+
+const isTopMostPane = () => {
+  if (splitX() > 0 || splitY() > 0) {
+    return pane === activePane();
+  }
+  const inFrozenRow = r < freezeRows();
+  const inFrozenCol = c < freezeCols();
+  if (inFrozenRow && inFrozenCol) return pane === "corner";
+  if (inFrozenRow) return pane === "top";
+  if (inFrozenCol) return pane === "left";
+  return pane === "body";
+};
+
 
     const isCellEditing = () => isSelected() && isEditing() && isTopMostPane();
 
@@ -2219,11 +2296,40 @@ const pasteSelection = async () => {
           onClick={toggleSplit}
           style={{
             background:
+              splitX() > 0 && splitY() > 0 ? "#d0e4ff" : "#f4f4f4",
+          }}
+        >
+          {splitX() > 0 && splitY() > 0 ? "4分割解除" : "4分割"}
+        </button>
+
+        <button
+          onClick={toggleSplitX}
+          style={{
+            background: splitX() > 0 ? "#d0e4ff" : "#f4f4f4",
+          }}
+        >
+          {splitX() > 0 ? "縦分割解除" : "縦分割"}
+        </button>
+
+        <button
+          onClick={toggleSplitY}
+          style={{
+            background: splitY() > 0 ? "#d0e4ff" : "#f4f4f4",
+          }}
+        >
+          {splitY() > 0 ? "横分割解除" : "横分割"}
+        </button>
+
+        <button
+          onClick={toggleSplitAtActive}
+          style={{
+            background:
               splitX() > 0 || splitY() > 0 ? "#d0e4ff" : "#f4f4f4",
           }}
         >
-          {splitX() > 0 || splitY() > 0 ? "分割解除" : "分割 (50%)"}
+          {splitX() > 0 || splitY() > 0 ? "分割解除" : "選択位置で分割"}
         </button>
+
 
         <span style={{ color: "#ccc" }}>|</span>
 
@@ -2360,7 +2466,11 @@ const pasteSelection = async () => {
         <div
           title="ドラッグして上下に分割（ダブルクリックで解除）"
           onMouseDown={startHorizontalSplitDrag}
-          onDblClick={() => setSplitY(0)}
+          //onDblClick={() => setSplitY(0)}
+onDblClick={() => {
+  setSplitY(0);
+  if (splitX() === 0) setActivePane("body");
+}}
           style={{
             position: "absolute",
             top: `${24 + splitY()}px`,
@@ -2381,7 +2491,11 @@ const pasteSelection = async () => {
         <div
           title="ドラッグして左右に分割（ダブルクリックで解除）"
           onMouseDown={startVerticalSplitDrag}
-          onDblClick={() => setSplitX(0)}
+          //onDblClick={() => setSplitX(0)}
+onDblClick={() => {
+  setSplitX(0);
+  if (splitY() === 0) setActivePane("body");
+}}
           style={{
             position: "absolute",
             left: `${40 + splitX()}px`,
@@ -2496,7 +2610,7 @@ const pasteSelection = async () => {
                       "font-size": "13px",
                     }}
                   >
-                    {String.fromCharCode(65 + c)}
+		    {colToLetters(c)}
                     <div
                       onMouseDown={(e) => startColResize(c, e)}
                       style={{
@@ -2553,7 +2667,7 @@ const pasteSelection = async () => {
                     "font-size": "13px",
                   }}
                 >
-                  {String.fromCharCode(65 + c)}
+		  {colToLetters(c)}
                   <div
                     onMouseDown={(e) => startColResize(c, e)}
                     style={{

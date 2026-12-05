@@ -1,4 +1,6 @@
-import { createSignal, createMemo, createEffect, For, Show } from "solid-js";
+//import { createSignal, createMemo, createEffect, For, Show } from "solid-js";
+import { createSignal, createMemo, createEffect, createProjection, For, Show } from "solid-js";
+
 
 type Coord = { row: number; col: number };
 
@@ -567,6 +569,27 @@ export function Spreadsheet() {
       minCol: Math.min(a.col, f.col),
       maxCol: Math.max(a.col, f.col),
     };
+  });
+
+  // アクティブセル（青枠）のマップ
+  const activeCellMap = createProjection<Record<string, boolean>>((draft) => {
+    for (const key of Object.keys(draft)) {
+      draft[key] = false;
+    }
+    draft[toCellId(activeCoord())] = true;
+  });
+
+  // 範囲選択（水色背景）のマップ
+  const rangeCellMap = createProjection<Record<string, boolean>>((draft) => {
+    for (const key of Object.keys(draft)) {
+      draft[key] = false;
+    }
+    const b = selectionBounds();
+    for (let r = b.minRow; r <= b.maxRow; r++) {
+      for (let c = b.minCol; c <= b.maxCol; c++) {
+        draft[toCellId({ row: r, col: c })] = true;
+      }
+    }
   });
 
   const isInRange = (r: number, c: number) => {
@@ -1449,8 +1472,10 @@ const pasteSelection = async () => {
 
   const [freezeRows, setFreezeRows] = createSignal(0);
   const [freezeCols, setFreezeCols] = createSignal(0);
+  const [splitX, setSplitX] = createSignal(0);
+  const [splitY, setSplitY] = createSignal(0);
+  const [activePane, setActivePane] = createSignal<"corner" | "top" | "left" | "body">("body");
 
-  // 固定エリアの合計高さ・合計幅（renderedRowHeights / renderedColWidths を合算）
   const freezeHeight = createMemo(() => {
     let h = 0;
     for (let r = 0; r < freezeRows(); r++) h += renderedRowHeights[r][0]();
@@ -1463,20 +1488,175 @@ const pasteSelection = async () => {
     return w;
   });
 
-  // 追加オーバーレイのRef
-  let topFreezeRef!: HTMLDivElement;
-  let leftFreezeRef!: HTMLDivElement;
+  const activeTopHeight = () => (splitY() > 0 ? splitY() : freezeHeight());
+  const activeLeftWidth = () => (splitX() > 0 ? splitX() : freezeWidth());
 
-  // スクロール同期を拡張
-  const handleGridScroll = () => {
-    const { scrollLeft, scrollTop } = gridContainerRef;
-    if (colHeaderRef) colHeaderRef.scrollLeft = scrollLeft;
-    if (rowHeaderRef) rowHeaderRef.scrollTop = scrollTop;
-    if (topFreezeRef) topFreezeRef.scrollLeft = scrollLeft;
-    if (leftFreezeRef) leftFreezeRef.scrollTop = scrollTop;
+  const startHorizontalSplitDrag = (e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setFreezeRows(0);
+    setFreezeCols(0);
+    const baseTop = gridContainerRef.getBoundingClientRect().top;
+    const limitH = gridContainerRef.clientHeight - 40;
+
+    const onMove = (ev: MouseEvent) => {
+      const y = ev.clientY - baseTop;
+      setSplitY(y < 15 ? 0 : Math.min(limitH, y));
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      gridContainerRef.focus();
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
   };
 
-  //const renderCell = (r: number, c: number, isOverlay = false) => {
+  const startVerticalSplitDrag = (e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setFreezeRows(0);
+    setFreezeCols(0);
+    const baseLeft = gridContainerRef.getBoundingClientRect().left;
+    const limitW = gridContainerRef.clientWidth - 40;
+
+    const onMove = (ev: MouseEvent) => {
+      const x = ev.clientX - baseLeft;
+      setSplitX(x < 15 ? 0 : Math.min(limitW, x));
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      gridContainerRef.focus();
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+
+  // 分割（Split）の ON / OFF 切り替え（ON時は中央 50% / 50% で分割）
+  const toggleSplit = () => {
+    if (splitX() > 0 || splitY() > 0) {
+      // すでに分割中なら解除（OFF）
+      setSplitX(0);
+      setSplitY(0);
+      setActivePane("body");
+    } else {
+      // 未分割なら Freeze を解除して中央（50% / 50%）で分割（ON）
+      setFreezeRows(0);
+      setFreezeCols(0);
+      const halfW = Math.floor(gridContainerRef.clientWidth / 2);
+      const halfH = Math.floor(gridContainerRef.clientHeight / 2);
+      setSplitX(halfW);
+      setSplitY(halfH);
+
+      // 新規マウントされた各ペイン・ヘッダーに現在のスクロール位置を即座に同期
+      queueMicrotask(() => {
+        const { scrollLeft, scrollTop } = gridContainerRef;
+        if (topFreezeRef) {
+          topFreezeRef.scrollLeft = scrollLeft;
+          topFreezeRef.scrollTop = scrollTop;
+        }
+        if (leftFreezeRef) {
+          leftFreezeRef.scrollLeft = scrollLeft;
+          leftFreezeRef.scrollTop = scrollTop;
+        }
+        if (cornerSplitRef) {
+          cornerSplitRef.scrollLeft = scrollLeft;
+          cornerSplitRef.scrollTop = scrollTop;
+        }
+        if (topColHeaderRef) topColHeaderRef.scrollLeft = scrollLeft;
+        if (leftRowHeaderRef) leftRowHeaderRef.scrollTop = scrollTop;
+      });
+    }
+    gridContainerRef.focus();
+  };
+
+  /*
+  // 分割（Split）の ON / OFF 切り替え（ON時は中央 50% / 50% で分割）
+  const toggleSplit = () => {
+    if (splitX() > 0 || splitY() > 0) {
+      // すでに分割中なら解除（OFF）
+      setSplitX(0);
+      setSplitY(0);
+      setActivePane("body");
+    } else {
+      // 未分割なら Freeze を解除して中央（50% / 50%）で分割（ON）
+      setFreezeRows(0);
+      setFreezeCols(0);
+      const halfW = Math.floor(gridContainerRef.clientWidth / 2);
+      const halfH = Math.floor(gridContainerRef.clientHeight / 2);
+      setSplitX(halfW);
+      setSplitY(halfH);
+    }
+    gridContainerRef.focus();
+  };
+*/
+
+  let topFreezeRef!: HTMLDivElement;
+  let leftFreezeRef!: HTMLDivElement;
+  let cornerSplitRef!: HTMLDivElement;
+  let topColHeaderRef!: HTMLDivElement;
+  let leftRowHeaderRef!: HTMLDivElement;
+
+  const syncScroll = (src: "body" | "top" | "left" | "corner") => {
+    if (src === "body") {
+      const { scrollLeft, scrollTop } = gridContainerRef;
+      if (colHeaderRef) colHeaderRef.scrollLeft = scrollLeft;
+      if (rowHeaderRef) rowHeaderRef.scrollTop = scrollTop;
+      if (topFreezeRef) topFreezeRef.scrollLeft = scrollLeft;
+      if (leftFreezeRef) leftFreezeRef.scrollTop = scrollTop;
+    } else if (src === "top" && topFreezeRef) {
+      const { scrollLeft, scrollTop } = topFreezeRef;
+      if (gridContainerRef) gridContainerRef.scrollLeft = scrollLeft;
+      if (colHeaderRef) colHeaderRef.scrollLeft = scrollLeft;
+      if (cornerSplitRef) cornerSplitRef.scrollTop = scrollTop;
+      if (leftRowHeaderRef) leftRowHeaderRef.scrollTop = scrollTop;
+    } else if (src === "left" && leftFreezeRef) {
+      const { scrollLeft, scrollTop } = leftFreezeRef;
+      if (gridContainerRef) gridContainerRef.scrollTop = scrollTop;
+      if (rowHeaderRef) rowHeaderRef.scrollTop = scrollTop;
+      if (cornerSplitRef) cornerSplitRef.scrollLeft = scrollLeft;
+      if (topColHeaderRef) topColHeaderRef.scrollLeft = scrollLeft;
+    } else if (src === "corner" && cornerSplitRef) {
+      const { scrollLeft, scrollTop } = cornerSplitRef;
+      if (topFreezeRef) topFreezeRef.scrollTop = scrollTop;
+      if (leftFreezeRef) leftFreezeRef.scrollLeft = scrollLeft;
+      if (topColHeaderRef) topColHeaderRef.scrollLeft = scrollLeft;
+      if (leftRowHeaderRef) leftRowHeaderRef.scrollTop = scrollTop;
+    }
+  };
+
+  const handlePaneWheel = (
+    src: "corner" | "top" | "left",
+    e: WheelEvent,
+  ) => {
+    // Shift押下中は deltaX と deltaY のどちらか値が入っている方を横移動量として使う
+    const dx = e.shiftKey ? (e.deltaX !== 0 ? e.deltaX : e.deltaY) : e.deltaX;
+    const dy = e.shiftKey ? 0 : e.deltaY;
+
+    if (dy !== 0) {
+      const vTarget =
+        src === "left"
+          ? gridContainerRef
+          : splitY() > 0
+            ? topFreezeRef
+            : gridContainerRef;
+      if (vTarget) vTarget.scrollTop += dy;
+    }
+
+    if (dx !== 0) {
+      e.preventDefault();
+      const hTarget =
+        src === "top"
+          ? gridContainerRef
+          : splitX() > 0
+            ? leftFreezeRef
+            : gridContainerRef;
+      if (hTarget) hTarget.scrollLeft += dx;
+    }
+  };
+
   const renderCell = (
     r: number,
     c: number,
@@ -1486,7 +1666,17 @@ const pasteSelection = async () => {
     const [getRaw, setRaw] = rawCells.get(id)!;
     const [getStyle] = cellStyles.get(id)!;
     const getComputed = computedCells.get(id)!;
-    const isSelected = () => activeCoord().row === r && activeCoord().col === c;
+    // ❌ 変更前
+    //const isSelected = () => activeCoord().row === r && activeCoord().col === c;
+
+    // ✅ 変更後（自分のセルIDのキーだけを購読する）
+    //const isSelected = () => Boolean(cellSelectionMap[id]?.active);
+    //const isCellInRange = () => Boolean(cellSelectionMap[id]?.inRange);
+
+    const isSelected = () => Boolean(activeCellMap[id]);
+    const isCellInRange = () => Boolean(rangeCellMap[id]);
+
+
     const isFrozenCell = () => r < freezeRows() || c < freezeCols();
     const isTopMostPane = () => {
       const inFrozenRow = r < freezeRows();
@@ -1546,7 +1736,7 @@ const pasteSelection = async () => {
           onMouseDown={(e) => {
             if (e.button !== 0) return;
             const coord = { row: r, col: c };
-
+            setActivePane(pane); 
             const isFormulaMode =
               isEditing() &&
               (rawCells.get(activeId())?.[0]() ?? "").startsWith("=");
@@ -1598,19 +1788,32 @@ const pasteSelection = async () => {
                 ? "2px dashed #e67e22"
                 : "none",
             "outline-offset": "-2px",
+	    /*
             background:
               isRefHighlighted() && !isSelected()
                 ? "#fff4e6"
                 : isInRange(r, c) && !isSelected()
                   ? "#e8f2ff"
                   : getStyle().bg,
+*/
+            background:
+              isRefHighlighted() && !isSelected()
+                ? "#fff4e6"
+                : isCellInRange() && !isSelected()
+                  ? "#e8f2ff"
+                  : getStyle().bg,
+
             padding: "4px",
             height: `${rowHeights[r][0]()}px`,
             width: `${colWidths[c][0]()}px`,
             "box-sizing": "border-box",
             overflow: "hidden",
-            "scroll-margin-top": `${freezeHeight() + 4}px`,
-            "scroll-margin-left": `${freezeWidth() + 4}px`,
+            //"scroll-margin-top": `${freezeHeight() + 4}px`,
+            //"scroll-margin-left": `${freezeWidth() + 4}px`,
+
+            "scroll-margin-top": "var(--freeze-top, 4px)",
+            "scroll-margin-left": "var(--freeze-left, 4px)",
+
             "text-align": getStyle().align,
             "vertical-align": getStyle().vAlign,
             "white-space": getStyle().wrap ? "pre-wrap" : "nowrap",
@@ -2009,11 +2212,32 @@ const pasteSelection = async () => {
         <button onClick={mergeSelection}>選択範囲を結合</button>
         <button onClick={() => mergeCells(1, 1)}>結合解除</button>
 
+
+        <span style={{ color: "#ccc" }}>|</span>
+
+        <button
+          onClick={toggleSplit}
+          style={{
+            background:
+              splitX() > 0 || splitY() > 0 ? "#d0e4ff" : "#f4f4f4",
+          }}
+        >
+          {splitX() > 0 || splitY() > 0 ? "分割解除" : "分割 (50%)"}
+        </button>
+
         <span style={{ color: "#ccc" }}>|</span>
 
         {/* ウィンドウ枠の固定UI */}
+
+
+
         <button
           onClick={() => {
+
+            setSplitX(0);
+            setSplitY(0);
+            setActivePane("body");
+
             if (freezeRows() > 0 || freezeCols() > 0) {
               setFreezeRows(0);
               setFreezeCols(0);
@@ -2035,6 +2259,11 @@ const pasteSelection = async () => {
 
         <button
           onClick={() => {
+
+            setSplitX(0);
+            setSplitY(0);
+            setActivePane("body");
+
             setFreezeRows(freezeRows() === 1 && freezeCols() === 0 ? 0 : 1);
             setFreezeCols(0);
             gridContainerRef.focus();
@@ -2049,6 +2278,11 @@ const pasteSelection = async () => {
 
         <button
           onClick={() => {
+
+            setSplitX(0);
+            setSplitY(0);
+            setActivePane("body");
+
             setFreezeRows(0);
             setFreezeCols(freezeCols() === 1 && freezeRows() === 0 ? 0 : 1);
             gridContainerRef.focus();
@@ -2060,6 +2294,11 @@ const pasteSelection = async () => {
         >
           先頭列固定
         </button>
+
+
+
+
+
 
         <span style={{ color: "#ccc" }}>|</span>
         <button onClick={undo} disabled={undoStack().length === 0}>
@@ -2092,6 +2331,7 @@ const pasteSelection = async () => {
         </label>
       </div>
 
+
       {/* 4分割オーバーレイ構造のスプレッドシート本体 */}
       <div
         style={{
@@ -2102,6 +2342,108 @@ const pasteSelection = async () => {
           overflow: "hidden",
         }}
       >
+
+      <style>{`
+        .no-scrollbar::-webkit-scrollbar {
+          display: none;
+        }
+        .no-x-scrollbar::-webkit-scrollbar:horizontal {
+          height: 0px;
+          display: none;
+        }
+      `}</style>
+
+        {/* Freeze解除中のみスプリットノブを表示 */}
+
+        <Show when={splitY() > 0}>
+        {/* 水平スプリットノブ（右上端） */}
+        <div
+          title="ドラッグして上下に分割（ダブルクリックで解除）"
+          onMouseDown={startHorizontalSplitDrag}
+          onDblClick={() => setSplitY(0)}
+          style={{
+            position: "absolute",
+            top: `${24 + splitY()}px`,
+            right: "0px",
+            width: "18px",  //16
+            height: "2px",  //8
+            background: "#ccc",
+            "border-top": "2px solid #aaa",
+            "border-bottom": "2px solid #aaa",
+            cursor: "row-resize",
+            "z-index": 20,
+            transform: "translateY(-50%)",
+          }}
+        />
+        </Show>
+      <Show when={splitX() > 0}>
+        {/* 垂直スプリットノブ（左下端） */}
+        <div
+          title="ドラッグして左右に分割（ダブルクリックで解除）"
+          onMouseDown={startVerticalSplitDrag}
+          onDblClick={() => setSplitX(0)}
+          style={{
+            position: "absolute",
+            left: `${40 + splitX()}px`,
+            bottom: "0px",
+            width: "2px",  //8
+            height: "18px", //16
+            //background: "#666",
+            //border: "2px solid #fff",
+            background: "#ccc",
+            "border-left": "2px solid #aaa",
+            "border-right": "2px solid #aaa",
+            cursor: "col-resize",
+            "z-index": 20,
+            transform: "translateX(-50%)",
+          }}
+        />
+       </Show>
+        {/* 水平スプリットバー */}
+        <Show when={splitY() > 0}>
+          <div
+            onMouseDown={startHorizontalSplitDrag}
+            onDblClick={() => setSplitY(0)}
+            style={{
+              position: "absolute",
+              top: `${24 + splitY()}px`,
+              left: 0,
+              right: 0,
+              height: "2px",//5
+              //background: "#999",
+              //"border-top": "1px solid #666",
+              //"border-bottom": "1px solid #666",
+              background: "#ccc",
+              "border-top": "1px solid #aaa",
+              "border-bottom": "1px solid #aaa",
+              cursor: "row-resize",
+              "z-index": 15,
+              transform: "translateY(-50%)",
+            }}
+          />
+        </Show>
+
+        {/* 垂直スプリットバー */}
+        <Show when={splitX() > 0}>
+          <div
+            onMouseDown={startVerticalSplitDrag}
+            onDblClick={() => setSplitX(0)}
+            style={{
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              left: `${40 + splitX()}px`,
+              width: "2px",//5
+              background: "#ccc",
+              "border-left": "1px solid #aaa",
+              "border-right": "1px solid #aaa",
+              cursor: "col-resize",
+              "z-index": 15,
+              transform: "translateX(-50%)",
+            }}
+          />
+        </Show>
+
         {/* 1. 左上の固定コーナー */}
         <div
           style={{
@@ -2117,14 +2459,15 @@ const pasteSelection = async () => {
             "z-index": 6,
           }}
         />
-        {/* 2-A. 固定列ヘッダーオーバーレイ（横スクロールしない固定列見出し） */}
-        <Show when={freezeCols() > 0}>
+        {/* 2-A. 固定・分割の左列ヘッダーオーバーレイ */}
+        <Show when={freezeCols() > 0 || splitX() > 0}>
           <div
+            ref={topColHeaderRef}
             style={{
               position: "absolute",
               top: 0,
               left: "40px",
-              width: `${freezeWidth()}px`,
+              width: `${activeLeftWidth()}px`,
               height: "24px",
               overflow: "hidden",
               background: "#e8ecf2",
@@ -2133,10 +2476,8 @@ const pasteSelection = async () => {
               "z-index": 6,
             }}
           >
-            <div
-              style={{ display: "flex", width: "max-content", height: "100%" }}
-            >
-              <For each={Array.from({ length: freezeCols() }, (_, c) => c)}>
+            <div style={{ display: "flex", width: "max-content", height: "100%" }}>
+              <For each={Array.from({ length: splitX() > 0 ? COLS : freezeCols() }, (_, c) => c)}>
                 {(c) => (
                   <div
                     style={{
@@ -2144,7 +2485,7 @@ const pasteSelection = async () => {
                       width: `${renderedColWidths[c][0]()}px`,
                       height: "100%",
                       "border-right":
-                        c === freezeCols() - 1
+                        splitX() === 0 && c === freezeCols() - 1
                           ? "2px solid #888"
                           : "1px solid #ccc",
                       "box-sizing": "border-box",
@@ -2156,7 +2497,6 @@ const pasteSelection = async () => {
                     }}
                   >
                     {String.fromCharCode(65 + c)}
-                    {/* 列幅リサイズハンドル */}
                     <div
                       onMouseDown={(e) => startColResize(c, e)}
                       style={{
@@ -2175,7 +2515,7 @@ const pasteSelection = async () => {
           </div>
         </Show>
 
-        {/* 2. 上部の列ヘッダーオーバーレイ（A, B, C...） */}
+        {/* 2. 上部のメイン列ヘッダー（A, B, C...） */}
         <div
           ref={colHeaderRef}
           style={{
@@ -2191,25 +2531,20 @@ const pasteSelection = async () => {
             "z-index": 5,
           }}
         >
-          <div
-            style={{ display: "flex", width: "max-content", height: "100%" }}
-          >
+          <div style={{ display: "flex", width: "max-content", height: "100%" }}>
             <For each={Array.from({ length: COLS }, (_, c) => c)}>
               {(c) => (
                 <div
                   style={{
                     position: "relative",
-                    //width: `${colWidths[c][0]()}px`,
                     width: `${renderedColWidths[c][0]()}px`,
                     height: "100%",
-                    // ▼ 固定列の右端に太線（2px solid #888）を表示
                     "border-right":
-                      c === freezeCols() - 1
+                      splitX() === 0 && c === freezeCols() - 1
                         ? "2px solid #888"
                         : "1px solid #ccc",
-                    // ▼ 固定範囲内のヘッダー背景を少しだけ濃くして視覚化（任意）
-                    background: c < freezeCols() ? "#e8ecf2" : "transparent",
-                    //"border-right": "1px solid #ccc",
+                    background:
+                      splitX() === 0 && c < freezeCols() ? "#e8ecf2" : "transparent",
                     "box-sizing": "border-box",
                     display: "flex",
                     "align-items": "center",
@@ -2219,7 +2554,6 @@ const pasteSelection = async () => {
                   }}
                 >
                   {String.fromCharCode(65 + c)}
-                  {/* 列幅リサイズハンドル */}
                   <div
                     onMouseDown={(e) => startColResize(c, e)}
                     style={{
@@ -2234,20 +2568,19 @@ const pasteSelection = async () => {
                 </div>
               )}
             </For>
-            {/* 右端スクロールバー分の余白 */}
             <div style={{ width: "20px" }} />
           </div>
         </div>
-
-        {/* 3-A. 固定行ヘッダーオーバーレイ（縦スクロールしない固定行番号） */}
-        <Show when={freezeRows() > 0}>
+        {/* 3-A. 固定・分割の上行ヘッダーオーバーレイ */}
+        <Show when={freezeRows() > 0 || splitY() > 0}>
           <div
+            ref={leftRowHeaderRef}
             style={{
               position: "absolute",
               top: "24px",
               left: 0,
               width: "40px",
-              height: `${freezeHeight()}px`,
+              height: `${activeTopHeight()}px`,
               overflow: "hidden",
               background: "#e8ecf2",
               "border-right": "1px solid #ccc",
@@ -2256,7 +2589,7 @@ const pasteSelection = async () => {
             }}
           >
             <div style={{ width: "100%", height: "max-content" }}>
-              <For each={Array.from({ length: freezeRows() }, (_, r) => r)}>
+              <For each={Array.from({ length: splitY() > 0 ? ROWS : freezeRows() }, (_, r) => r)}>
                 {(r) => (
                   <div
                     style={{
@@ -2264,7 +2597,7 @@ const pasteSelection = async () => {
                       width: "100%",
                       height: `${renderedRowHeights[r][0]()}px`,
                       "border-bottom":
-                        r === freezeRows() - 1
+                        splitY() === 0 && r === freezeRows() - 1
                           ? "2px solid #888"
                           : "1px solid #ccc",
                       "box-sizing": "border-box",
@@ -2275,7 +2608,6 @@ const pasteSelection = async () => {
                     }}
                   >
                     {r + 1}
-                    {/* 行高リサイズハンドル */}
                     <div
                       onMouseDown={(e) => startRowResize(r, e)}
                       style={{
@@ -2294,7 +2626,7 @@ const pasteSelection = async () => {
           </div>
         </Show>
 
-        {/* 3. 左部の行番号オーバーレイ（1, 2, 3...） */}
+        {/* 3. 左部のメイン行番号オーバーレイ（1, 2, 3...） */}
         <div
           ref={rowHeaderRef}
           style={{
@@ -2317,16 +2649,13 @@ const pasteSelection = async () => {
                   style={{
                     position: "relative",
                     width: "100%",
-                    //height: `${rowHeights[r][0]()}px`,
                     height: `${renderedRowHeights[r][0]()}px`,
-                    //"border-bottom": "1px solid #ccc",
-                    // ▼ 固定行の下端に太線（2px solid #888）を表示
                     "border-bottom":
-                      r === freezeRows() - 1
+                      splitY() === 0 && r === freezeRows() - 1
                         ? "2px solid #888"
                         : "1px solid #ccc",
-                    // ▼ 固定範囲内のヘッダー背景を少しだけ濃くして視覚化（任意）
-                    background: r < freezeRows() ? "#e8ecf2" : "transparent",
+                    background:
+                      splitY() === 0 && r < freezeRows() ? "#e8ecf2" : "transparent",
                     "box-sizing": "border-box",
                     display: "flex",
                     "align-items": "center",
@@ -2335,7 +2664,6 @@ const pasteSelection = async () => {
                   }}
                 >
                   {r + 1}
-                  {/* 行高リサイズハンドル */}
                   <div
                     onMouseDown={(e) => startRowResize(r, e)}
                     style={{
@@ -2350,24 +2678,31 @@ const pasteSelection = async () => {
                 </div>
               )}
             </For>
-            {/* 下端スクロールバー分の余白 */}
             <div style={{ height: "20px" }} />
           </div>
         </div>
 
-        {/* 4-A. 左上固定セルオーバーレイ（行・列ともに固定） */}
-        <Show when={freezeRows() > 0 && freezeCols() > 0}>
+
+        {/* 4-A. 左上コーナーオーバーレイ（行・列ともに固定またはスプリット） */}
+        <Show when={(freezeRows() > 0 || splitY() > 0) && (freezeCols() > 0 || splitX() > 0)}>
           <div
-	    onKeyDown={handleGridKeyDown} // ← 追加
+	      class="no-scrollbar"
+            ref={cornerSplitRef}
+            onKeyDown={handleGridKeyDown}
+            onScroll={() => syncScroll("corner")}
+	    onWheel={(e) => handlePaneWheel("corner", e)}
+
             style={{
               position: "absolute",
               top: "24px",
               left: "40px",
-              width: `${freezeWidth()}px`,
-              height: `${freezeHeight()}px`,
-              overflow: "hidden",
-              "border-right": "2px solid #888",
-              "border-bottom": "2px solid #888",
+              width: `${activeLeftWidth()}px`,
+              height: `${activeTopHeight()}px`,
+	        overflow: "hidden", // ← 両方のスクロールバーを非表示
+		    //overflow: splitX() > 0 || splitY() > 0 ? "auto" : "hidden",
+
+              "border-right": splitX() > 0 ? "none" : "2px solid #888",
+              "border-bottom": splitY() > 0 ? "none" : "2px solid #888",
               "box-sizing": "border-box",
               "z-index": 4,
               background: "#fff",
@@ -2383,19 +2718,15 @@ const pasteSelection = async () => {
               }}
             >
               <colgroup>
-                <For each={Array.from({ length: freezeCols() }, (_, c) => c)}>
-                  {(c) => (
-                    <col style={{ width: `${renderedColWidths[c][0]()}px` }} />
-                  )}
+                <For each={Array.from({ length: splitX() > 0 ? COLS : freezeCols() }, (_, c) => c)}>
+                  {(c) => <col style={{ width: `${renderedColWidths[c][0]()}px` }} />}
                 </For>
               </colgroup>
               <tbody>
-                <For each={Array.from({ length: freezeRows() }, (_, r) => r)}>
+                <For each={Array.from({ length: splitY() > 0 ? ROWS : freezeRows() }, (_, r) => r)}>
                   {(r) => (
                     <tr style={{ height: `${renderedRowHeights[r][0]()}px` }}>
-                      <For
-                        each={Array.from({ length: freezeCols() }, (_, c) => c)}
-                      >
+                      <For each={Array.from({ length: splitX() > 0 ? COLS : freezeCols() }, (_, c) => c)}>
                         {(c) => renderCell(r, c, "corner")}
                       </For>
                     </tr>
@@ -2406,19 +2737,31 @@ const pasteSelection = async () => {
           </div>
         </Show>
 
-        {/* 4-B. 上部固定行オーバーレイ（横スクロール同期） */}
-        <Show when={freezeRows() > 0}>
+
+
+
+
+        {/* 4-B. 上部オーバーレイ（固定行または水平スプリット上側） */}
+        <Show when={freezeRows() > 0 || splitY() > 0}>
           <div
+	    class="no-x-scrollbar"
             ref={topFreezeRef}
-	    onKeyDown={handleGridKeyDown} // ← 追加
+            onKeyDown={handleGridKeyDown}
+            onScroll={() => syncScroll("top")}
+	    onWheel={(e) => handlePaneWheel("top", e)}
+
             style={{
               position: "absolute",
               top: "24px",
               left: "40px",
               right: 0,
-              height: `${freezeHeight()}px`,
-              overflow: "hidden",
-              "border-bottom": "2px solid #888",
+              height: `${activeTopHeight()}px`,
+              //"overflow-x": "auto",
+              //"overflow-y": splitY() > 0 ? "auto" : "hidden",
+"overflow-x": "hidden",
+"overflow-y": splitY() > 0 ? "auto" : "hidden",
+
+              "border-bottom": splitY() > 0 ? "none" : "2px solid #888",
               "box-sizing": "border-box",
               "z-index": 3,
               background: "#fff",
@@ -2435,13 +2778,11 @@ const pasteSelection = async () => {
             >
               <colgroup>
                 <For each={Array.from({ length: COLS }, (_, c) => c)}>
-                  {(c) => (
-                    <col style={{ width: `${renderedColWidths[c][0]()}px` }} />
-                  )}
+                  {(c) => <col style={{ width: `${renderedColWidths[c][0]()}px` }} />}
                 </For>
               </colgroup>
               <tbody>
-                <For each={Array.from({ length: freezeRows() }, (_, r) => r)}>
+                <For each={Array.from({ length: splitY() > 0 ? ROWS : freezeRows() }, (_, r) => r)}>
                   {(r) => (
                     <tr style={{ height: `${renderedRowHeights[r][0]()}px` }}>
                       <For each={Array.from({ length: COLS }, (_, c) => c)}>
@@ -2455,19 +2796,23 @@ const pasteSelection = async () => {
           </div>
         </Show>
 
-        {/* 4-C. 左部固定列オーバーレイ（縦スクロール同期） */}
-        <Show when={freezeCols() > 0}>
+        {/* 4-C. 左部オーバーレイ（固定列または垂直スプリット左側） */}
+        <Show when={freezeCols() > 0 || splitX() > 0}>
           <div
             ref={leftFreezeRef}
-	    onKeyDown={handleGridKeyDown} // ← 追加
+            onKeyDown={handleGridKeyDown}
+            onScroll={() => syncScroll("left")}
+	    onWheel={(e) => handlePaneWheel("left", e)}
+
             style={{
               position: "absolute",
               top: "24px",
               left: "40px",
               bottom: 0,
-              width: `${freezeWidth()}px`,
-              overflow: "hidden",
-              "border-right": "2px solid #888",
+              width: `${activeLeftWidth()}px`,
+              "overflow-x": splitX() > 0 ? "auto" : "hidden", // ← 横のみスクロール可
+              "overflow-y": "hidden", // ← 縦スクロールバーを非表示
+              "border-right": splitX() > 0 ? "none" : "2px solid #888",
               "box-sizing": "border-box",
               "z-index": 3,
               background: "#fff",
@@ -2483,19 +2828,15 @@ const pasteSelection = async () => {
               }}
             >
               <colgroup>
-                <For each={Array.from({ length: freezeCols() }, (_, c) => c)}>
-                  {(c) => (
-                    <col style={{ width: `${renderedColWidths[c][0]()}px` }} />
-                  )}
+                <For each={Array.from({ length: splitX() > 0 ? COLS : freezeCols() }, (_, c) => c)}>
+                  {(c) => <col style={{ width: `${renderedColWidths[c][0]()}px` }} />}
                 </For>
               </colgroup>
               <tbody>
                 <For each={Array.from({ length: ROWS }, (_, r) => r)}>
                   {(r) => (
                     <tr style={{ height: `${renderedRowHeights[r][0]()}px` }}>
-                      <For
-                        each={Array.from({ length: freezeCols() }, (_, c) => c)}
-                      >
+                      <For each={Array.from({ length: splitX() > 0 ? COLS : freezeCols() }, (_, c) => c)}>
                         {(c) => renderCell(r, c, "left")}
                       </For>
                     </tr>
@@ -2506,13 +2847,17 @@ const pasteSelection = async () => {
           </div>
         </Show>
 
+
         {/* ▼ ここに後半（4. データグリッド本体）を貼り付け */}
+        {/* 4. データグリッド本体（スクロール領域・キーボード受付） */}
+        {/* 4. データグリッド本体 */}
+
         {/* 4. データグリッド本体（スクロール領域・キーボード受付） */}
         <div
           ref={gridContainerRef}
           tabIndex={0}
           onKeyDown={handleGridKeyDown}
-          onScroll={handleGridScroll}
+          onScroll={() => syncScroll("body")}
           style={{
             position: "absolute",
             top: "24px",
@@ -2521,6 +2866,8 @@ const pasteSelection = async () => {
             bottom: 0,
             overflow: "auto",
             outline: "none",
+            "--freeze-top": `${freezeHeight() + 4}px`,
+            "--freeze-left": `${freezeWidth() + 4}px`,
           }}
         >
           <table
@@ -2528,8 +2875,8 @@ const pasteSelection = async () => {
               "border-collapse": "collapse",
               "table-layout": "fixed",
               width: "max-content",
-              "margin-top": "-1px", // ← 追加（列ヘッダーとの2px重複を1pxに重ねる）
-              "margin-left": "-1px", // ← 追加（行ヘッダーとの2px重複を1pxに重ねる）
+              "margin-top": "-1px",
+              "margin-left": "-1px",
             }}
           >
             <colgroup>
@@ -2543,7 +2890,6 @@ const pasteSelection = async () => {
                 )}
               </For>
             </colgroup>
-
             <tbody>
               <For each={Array.from({ length: ROWS }, (_, r) => r)}>
                 {(r) => (
@@ -2561,3 +2907,5 @@ const pasteSelection = async () => {
     </div>
   );
 }
+
+

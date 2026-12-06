@@ -6,6 +6,8 @@ import {
   For,
   Show,
   onCleanup,
+  getOwner,
+  runWithOwner,
 } from "solid-js";
 
 type Coord = { row: number; col: number };
@@ -266,10 +268,14 @@ export function Spreadsheet() {
     return String(target) === crit;
   };
 
+  const rootOwner = getOwner();
+
   const getComputedCell = (id: string): (() => string | number) => {
     let memo = computedCells.get(id);
     if (!memo) {
-      memo = createMemo(() => evaluateFormula(id, getRawCell(id)[0]()));
+      memo = runWithOwner(rootOwner, () =>
+        createMemo(() => evaluateFormula(id, getRawCell(id)[0]())),
+      )!;
       computedCells.set(id, memo);
     }
     return memo;
@@ -668,12 +674,13 @@ export function Spreadsheet() {
     createSignal(27),
   );
 
+
   const colObserver = new ResizeObserver((entries) => {
     for (const entry of entries) {
       const idx = Number((entry.target as HTMLElement).dataset.colIdx);
       if (!isNaN(idx) && renderedColWidths[idx]) {
-        const rectWidth = entry.target.getBoundingClientRect().width;
-        if (rectWidth > 0) {
+        const rectWidth = Math.round(entry.target.getBoundingClientRect().width);
+        if (rectWidth > 0 && Math.abs(renderedColWidths[idx][0]() - rectWidth) >= 1) {
           renderedColWidths[idx][1](rectWidth);
         }
       }
@@ -684,8 +691,8 @@ export function Spreadsheet() {
     for (const entry of entries) {
       const idx = Number((entry.target as HTMLElement).dataset.rowIdx);
       if (!isNaN(idx) && renderedRowHeights[idx]) {
-        const rectHeight = entry.target.getBoundingClientRect().height;
-        if (rectHeight > 0) {
+        const rectHeight = Math.round(entry.target.getBoundingClientRect().height);
+        if (rectHeight > 0 && Math.abs(renderedRowHeights[idx][0]() - rectHeight) >= 1) {
           renderedRowHeights[idx][1](rectHeight);
         }
       }
@@ -775,7 +782,7 @@ export function Spreadsheet() {
 
   // 各ペインの可視範囲（2D仮想スクロール）
   const visibleBodyRows = createMemo(() =>
-    getVisibleRange(rowOffsets(), bodyScroll().top, VIEWPORT_H, ROWS, 5),
+    getVisibleRange(rowOffsets(), bodyScroll().top, VIEWPORT_H, ROWS, 10),
   );
   const visibleBodyCols = createMemo(() =>
     getVisibleRange(colOffsets(), bodyScroll().left, VIEWPORT_W, COLS, 3),
@@ -2792,6 +2799,7 @@ export function Spreadsheet() {
               width: `${activeLeftWidth()}px`,
               height: `${activeTopHeight()}px`,
               overflow: "hidden",
+	      "overflow-anchor": "none",
               "border-right": splitX() > 0 ? "none" : "2px solid #888",
               "border-bottom": splitY() > 0 ? "none" : "2px solid #888",
               "box-sizing": "border-box",
@@ -2819,6 +2827,7 @@ export function Spreadsheet() {
               height: `${activeTopHeight()}px`,
               "overflow-x": "hidden",
               "overflow-y": splitY() > 0 ? "auto" : "hidden",
+	      "overflow-anchor": "none",
               "border-bottom": splitY() > 0 ? "none" : "2px solid #888",
               "box-sizing": "border-box",
               "z-index": 3,
@@ -2844,6 +2853,7 @@ export function Spreadsheet() {
               width: `${activeLeftWidth()}px`,
               "overflow-x": splitX() > 0 ? "auto" : "hidden",
               "overflow-y": "hidden",
+	      "overflow-anchor": "none",
               "border-right": splitX() > 0 ? "none" : "2px solid #888",
               "box-sizing": "border-box",
               "z-index": 3,
@@ -2867,6 +2877,7 @@ export function Spreadsheet() {
             right: 0,
             bottom: 0,
             overflow: "auto",
+	    "overflow-anchor": "none",
             outline: "none",
           }}
         >

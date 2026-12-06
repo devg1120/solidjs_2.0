@@ -21,4 +21,7 @@ Spreadsheet.tsx.old35   Freeze実装初期版
 Spreadsheet.tsx.old39   Split実装初期版
 Spreadsheet.tsx.old43   Split + Freeze 実装版 切り替え機能
 Spreadsheet.tsx.old46   仮想スクロール実装版
+Spreadsheet.tsx.old47   仮想スクロール実装版 バグFIX
+Spreadsheet.tsx.old48   検索・置換機能の追加
+Spreadsheet.tsx.old49   GOTO機能の追加
 

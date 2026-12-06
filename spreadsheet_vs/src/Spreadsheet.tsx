@@ -6,6 +6,9 @@ import {
   For,
   Show,
   onCleanup,
+  getOwner,
+  runWithOwner,
+  untrack,
 } from "solid-js";
 
 type Coord = { row: number; col: number };
@@ -266,10 +269,14 @@ export function Spreadsheet() {
     return String(target) === crit;
   };
 
+  const rootOwner = getOwner();
+
   const getComputedCell = (id: string): (() => string | number) => {
     let memo = computedCells.get(id);
     if (!memo) {
-      memo = createMemo(() => evaluateFormula(id, getRawCell(id)[0]()));
+      memo = runWithOwner(rootOwner, () =>
+        createMemo(() => evaluateFormula(id, getRawCell(id)[0]())),
+      )!;
       computedCells.set(id, memo);
     }
     return memo;
@@ -672,8 +679,8 @@ export function Spreadsheet() {
     for (const entry of entries) {
       const idx = Number((entry.target as HTMLElement).dataset.colIdx);
       if (!isNaN(idx) && renderedColWidths[idx]) {
-        const rectWidth = entry.target.getBoundingClientRect().width;
-        if (rectWidth > 0) {
+        const rectWidth = Math.round(entry.target.getBoundingClientRect().width);
+        if (rectWidth > 0 && Math.abs(renderedColWidths[idx][0]() - rectWidth) >= 1) {
           renderedColWidths[idx][1](rectWidth);
         }
       }
@@ -684,8 +691,8 @@ export function Spreadsheet() {
     for (const entry of entries) {
       const idx = Number((entry.target as HTMLElement).dataset.rowIdx);
       if (!isNaN(idx) && renderedRowHeights[idx]) {
-        const rectHeight = entry.target.getBoundingClientRect().height;
-        if (rectHeight > 0) {
+        const rectHeight = Math.round(entry.target.getBoundingClientRect().height);
+        if (rectHeight > 0 && Math.abs(renderedRowHeights[idx][0]() - rectHeight) >= 1) {
           renderedRowHeights[idx][1](rectHeight);
         }
       }
@@ -775,7 +782,7 @@ export function Spreadsheet() {
 
   // 各ペインの可視範囲（2D仮想スクロール）
   const visibleBodyRows = createMemo(() =>
-    getVisibleRange(rowOffsets(), bodyScroll().top, VIEWPORT_H, ROWS, 5),
+    getVisibleRange(rowOffsets(), bodyScroll().top, VIEWPORT_H, ROWS, 10),
   );
   const visibleBodyCols = createMemo(() =>
     getVisibleRange(colOffsets(), bodyScroll().left, VIEWPORT_W, COLS, 3),
@@ -826,37 +833,6 @@ export function Spreadsheet() {
     },
   );
 
-/*
-  createEffect(
-    () => activeCoord(),
-    ({ row, col }) => {
-      if (!gridContainerRef) return;
-      const rOff = rowOffsets();
-      const cOff = colOffsets();
-      const top = rOff[row];
-      const bottom = rOff[row + 1];
-      const left = cOff[col];
-      const right = cOff[col + 1];
-
-      const { scrollTop, scrollLeft, clientHeight, clientWidth } =
-        gridContainerRef;
-      const fH = freezeHeight();
-      const fW = freezeWidth();
-
-      if (top < scrollTop + fH) {
-        gridContainerRef.scrollTop = Math.max(0, top - fH);
-      } else if (bottom > scrollTop + clientHeight) {
-        gridContainerRef.scrollTop = bottom - clientHeight;
-      }
-
-      if (left < scrollLeft + fW) {
-        gridContainerRef.scrollLeft = Math.max(0, left - fW);
-      } else if (right > scrollLeft + clientWidth) {
-        gridContainerRef.scrollLeft = right - clientWidth;
-      }
-    },
-  );
-*/
   const startColResize = (colIdx: number, e: MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1108,6 +1084,206 @@ export function Spreadsheet() {
     setUndoStack((u) => [...u, takeSnapshot()]);
     setRedoStack(stack.slice(0, -1));
     applySnapshot(next);
+  };
+
+  // 検索・置換 State
+  const [searchOpen, setSearchOpen] = createSignal(false);
+  const [searchQuery, setSearchQuery] = createSignal("");
+  const [replaceText, setReplaceText] = createSignal("");
+  const [matchCase, setMatchCase] = createSignal(false);
+  const [searchInFormulas, setSearchInFormulas] = createSignal(false);
+  const [matchIndex, setMatchIndex] = createSignal(0);
+
+  let searchInputRef!: HTMLInputElement;
+
+  const [searchVersion, setSearchVersion] = createSignal(0);
+
+  // 1. 検索判定（追跡対象は検索クエリ・オプション・トリガーの4つのみに限定）
+  const searchMatches = createMemo(() => {
+    const q = searchQuery();
+    const isCase = matchCase();
+    const inFormulas = searchInFormulas();
+    searchVersion(); // 置換後などの明示的な再検索トリガー
+
+    if (!q) return [];
+    const needle = isCase ? q : q.toLowerCase();
+
+    return untrack(() => {
+      const hits: { id: string; coord: Coord }[] = [];
+
+      for (const [id, [getRaw]] of rawCells.entries()) {
+        const raw = getRaw();
+        if (!raw) continue;
+        const target = String(inFormulas ? raw : (getComputedCell(id)() ?? ""));
+        const hay = isCase ? target : target.toLowerCase();
+        if (hay.includes(needle)) {
+          hits.push({ id, coord: fromCellId(id) });
+        }
+      }
+
+      hits.sort((a, b) =>
+        a.coord.row !== b.coord.row
+          ? a.coord.row - b.coord.row
+          : a.coord.col - b.coord.col,
+      );
+      return hits;
+    });
+  });
+  const searchHighlightMap = createProjection<Record<string, boolean>>(
+    (draft) => {
+      for (const key of Object.keys(draft)) draft[key] = false;
+      if (!searchOpen()) return;
+      for (const hit of searchMatches()) {
+        draft[hit.id] = true;
+      }
+    },
+  );
+  // 2. 検索ダイアログ操作・セルジャンプ・置換関数
+  const openSearch = () => {
+    setSearchOpen(true);
+    setMatchIndex(0);
+    setSearchVersion((v) => v + 1);
+    queueMicrotask(() => {
+      searchInputRef?.focus();
+      searchInputRef?.select();
+    });
+  };
+
+  const jumpToMatch = (delta: number) => {
+    const matches = searchMatches();
+    if (matches.length === 0) return;
+    const nextIdx =
+      (((matchIndex() + delta) % matches.length) + matches.length) %
+      matches.length;
+    setMatchIndex(nextIdx);
+    const target = matches[nextIdx].coord;
+    setActiveCoord(target);
+    setFocusCoord(target);
+  };
+
+  const buildRegExp = (q: string) => {
+    const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(escaped, matchCase() ? "g" : "gi");
+  };
+
+  const replaceCurrent = () => {
+    const matches = searchMatches();
+    const q = searchQuery();
+    if (matches.length === 0 || !q) return;
+
+    const idx = Math.min(matchIndex(), matches.length - 1);
+    const targetId = matches[idx].id;
+    const [getRaw, setRaw] = getRawCell(targetId);
+    const currentVal = searchInFormulas()
+      ? getRaw()
+      : String(getComputedCell(targetId)() ?? "");
+
+    const re = buildRegExp(q);
+    if (!re.test(currentVal)) return;
+
+    pushHistory();
+    setRaw(currentVal.replace(re, () => replaceText()));
+    jumpToMatch(0);
+    setSearchVersion((v) => v + 1);
+  };
+
+  const replaceAll = () => {
+    const matches = searchMatches();
+    const q = searchQuery();
+    if (matches.length === 0 || !q) return;
+
+    pushHistory();
+    const re = buildRegExp(q);
+    const rep = replaceText();
+
+    for (const hit of matches) {
+      const [getRaw, setRaw] = getRawCell(hit.id);
+      const currentVal = searchInFormulas()
+        ? getRaw()
+        : String(getComputedCell(hit.id)() ?? "");
+      setRaw(currentVal.replace(re, () => rep));
+    }
+    setMatchIndex(0);
+    setSearchVersion((v) => v + 1);
+  };
+
+
+  // GOTOジャンプ State & 関数
+  const [gotoOpen, setGotoOpen] = createSignal(false);
+  const [gotoTarget, setGotoTarget] = createSignal("");
+  const [gotoError, setGotoError] = createSignal("");
+
+  let gotoInputRef!: HTMLInputElement;
+
+  const openGoto = () => {
+    setGotoTarget(activeId());
+    setGotoError("");
+    setGotoOpen(true);
+    queueMicrotask(() => {
+      gotoInputRef?.focus();
+      gotoInputRef?.select();
+    });
+  };
+  const executeGoto = () => {
+    const raw = gotoTarget().trim().toUpperCase().replace(/\$/g, "");
+    if (!raw) return;
+
+    const clampCoord = (r: number, c: number): Coord => ({
+      row: Math.max(0, Math.min(ROWS - 1, r)),
+      col: Math.max(0, Math.min(COLS - 1, c)),
+    });
+
+    // 1. 範囲指定 (例: A1:C10)
+    const rangeMatch = raw.match(/^([A-Z]+)([1-9][0-9]*):([A-Z]+)([1-9][0-9]*)$/);
+    if (rangeMatch) {
+      const c1 = lettersToCol(rangeMatch[1]);
+      const r1 = Number(rangeMatch[2]) - 1;
+      const c2 = lettersToCol(rangeMatch[3]);
+      const r2 = Number(rangeMatch[4]) - 1;
+      if (c1 >= COLS || c2 >= COLS || r1 >= ROWS || r2 >= ROWS) {
+        setGotoError(`範囲外です (A1 〜 ${colToLetters(COLS - 1)}${ROWS})`);
+        return;
+      }
+      setActiveCoord(clampCoord(r1, c1));
+      setFocusCoord(clampCoord(r2, c2));
+      setGotoOpen(false);
+      gridContainerRef.focus();
+      return;
+    }
+
+    // 2. 単一セル指定 (例: AA500)
+    const cellMatch = raw.match(/^([A-Z]+)([1-9][0-9]*)$/);
+    if (cellMatch) {
+      const c = lettersToCol(cellMatch[1]);
+      const r = Number(cellMatch[2]) - 1;
+      if (c >= COLS || r >= ROWS) {
+        setGotoError(`範囲外です (A1 〜 ${colToLetters(COLS - 1)}${ROWS})`);
+        return;
+      }
+      const next = clampCoord(r, c);
+      setActiveCoord(next);
+      setFocusCoord(next);
+      setGotoOpen(false);
+      gridContainerRef.focus();
+      return;
+    }
+
+    // 3. 行番号のみ指定 (例: 500 -> 現在の列の500行目へ移動)
+    if (/^[1-9][0-9]*$/.test(raw)) {
+      const r = Number(raw) - 1;
+      if (r >= ROWS) {
+        setGotoError(`行番号は 1 〜 ${ROWS} で指定してください`);
+        return;
+      }
+      const next = clampCoord(r, activeCoord().col);
+      setActiveCoord(next);
+      setFocusCoord(next);
+      setGotoOpen(false);
+      gridContainerRef.focus();
+      return;
+    }
+
+    setGotoError("例: B10, A1:D20, 500 の形式で入力してください");
   };
 
   // 編集開始・終了
@@ -1382,6 +1558,18 @@ export function Spreadsheet() {
       }
       return;
     }
+
+    if ((e.ctrlKey || e.metaKey) && ["f", "h"].includes(e.key.toLowerCase())) {
+      e.preventDefault();
+      openSearch();
+      return;
+    }
+
+ if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "g") || e.key === "F5") {
+   e.preventDefault();
+   openGoto();
+   return;
+ }
 
     switch (e.key) {
       case "ArrowUp":
@@ -1670,6 +1858,8 @@ export function Spreadsheet() {
     const isCellInRange = () => Boolean(rangeCellMap[id]);
     const isRefHighlighted = () => Boolean(refHighlightMap[id]);
 
+    const isSearchMatch = () => Boolean(searchHighlightMap[id]);
+
     const isTopMostPane = () => {
       if (splitX() > 0 || splitY() > 0) {
         return pane === activePane();
@@ -1746,12 +1936,16 @@ export function Spreadsheet() {
                 ? "2px dashed #e67e22"
                 : "none",
             "outline-offset": "-2px",
+
             background:
               isRefHighlighted() && !isSelected()
                 ? "#fff4e6"
-                : isCellInRange() && !isSelected()
-                  ? "#e8f2ff"
-                  : getStyle().bg,
+                : isSearchMatch() && !isSelected()
+                  ? "#fff3bf"
+                  : isCellInRange() && !isSelected()
+                    ? "#e8f2ff"
+                    : getStyle().bg,
+
             padding: "4px",
             height: `${rowHeights[r][0]()}px`,
             width: `${colWidths[c][0]()}px`,
@@ -1974,7 +2168,22 @@ export function Spreadsheet() {
     >
       {/* 数式バー */}
       <div style={{ "margin-bottom": "8px" }}>
+      {/*
         <strong>{activeId()}: </strong>
+	*/}
+     <button
+       onClick={openGoto}
+       title="指定セルへ移動 (Ctrl+G / F5)"
+       style={{
+         "font-weight": "bold",
+         "min-width": "56px",
+         "margin-right": "4px",
+         cursor: "pointer",
+       }}
+     >
+       {activeId()}
+     </button>
+
         <input
           style={{ width: "300px" }}
           value={getRawCell(activeId())[0]()}
@@ -2332,6 +2541,22 @@ export function Spreadsheet() {
         >
           先頭列固定
         </button>
+        <span style={{ color: "#ccc" }}>|</span>
+
+        <button
+          onClick={openSearch}
+          style={{ background: searchOpen() ? "#d0e4ff" : "#f4f4f4" }}
+        >
+          検索・置換 (Ctrl+F)
+        </button>
+
+        <button
+          onClick={openGoto}
+          style={{ background: gotoOpen() ? "#d0e4ff" : "#f4f4f4" }}
+        >
+          ジャンプ (Ctrl+G)
+        </button>
+
 
         <span style={{ color: "#ccc" }}>|</span>
 
@@ -2379,6 +2604,188 @@ export function Spreadsheet() {
           .no-x-scrollbar::-webkit-scrollbar:horizontal { height: 0px; display: none; }
         `}</style>
 
+        <Show when={searchOpen()}>
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Escape") {
+                setSearchOpen(false);
+                gridContainerRef.focus();
+              }
+            }}
+            style={{
+              position: "absolute",
+              top: "28px",
+              right: "16px",
+              "z-index": 30,
+              background: "#fff",
+              border: "1px solid #999",
+              "box-shadow": "0 4px 12px rgba(0,0,0,0.18)",
+              padding: "8px 10px",
+              display: "flex",
+              "flex-direction": "column",
+              gap: "6px",
+              "font-size": "12px",
+              "border-radius": "4px",
+            }}
+          >
+            {/* 1行目：検索入力・件数・前へ/次へ・閉じる */}
+            <div style={{ display: "flex", "align-items": "center", gap: "4px" }}>
+              <input
+                ref={searchInputRef}
+                type="text"
+                placeholder="検索..."
+                value={searchQuery()}
+                onInput={(e) => {
+                  setSearchQuery(e.currentTarget.value);
+                  setMatchIndex(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    jumpToMatch(e.shiftKey ? -1 : 1);
+                  }
+                }}
+                style={{ width: "140px", padding: "2px 4px" }}
+              />
+              <span style={{ "min-width": "52px", "text-align": "center", color: "#555" }}>
+                {searchMatches().length === 0
+                  ? "0 / 0"
+                  : `${Math.min(matchIndex() + 1, searchMatches().length)} / ${searchMatches().length}`}
+              </span>
+              <button onClick={() => jumpToMatch(-1)} title="前へ (Shift+Enter)">
+                ▲
+              </button>
+              <button onClick={() => jumpToMatch(1)} title="次へ (Enter)">
+                ▼
+              </button>
+              <button
+                onClick={() => {
+                  setSearchOpen(false);
+                  gridContainerRef.focus();
+                }}
+                title="閉じる (Esc)"
+              >
+                ✕
+              </button>
+            </div>
+            {/* 2行目：置換入力・単一置換・すべて置換 */}
+            <div style={{ display: "flex", "align-items": "center", gap: "4px" }}>
+              <input
+                type="text"
+                placeholder="置換後の文字列..."
+                value={replaceText()}
+                onInput={(e) => setReplaceText(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    replaceCurrent();
+                  }
+                }}
+                style={{ width: "140px", padding: "2px 4px" }}
+              />
+              <button onClick={replaceCurrent}>置換</button>
+              <button onClick={replaceAll}>すべて置換</button>
+            </div>
+
+            {/* 3行目：検索オプション */}
+            <div style={{ display: "flex", "align-items": "center", gap: "10px", color: "#444" }}>
+              <label style={{ display: "flex", "align-items": "center", gap: "3px", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={matchCase()}
+                  onChange={(e) => {
+                    setMatchCase(e.currentTarget.checked);
+                    setMatchIndex(0);
+                  }}
+                />
+                大文字・小文字を区別
+              </label>
+              <label style={{ display: "flex", "align-items": "center", gap: "3px", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={searchInFormulas()}
+                  onChange={(e) => {
+                    setSearchInFormulas(e.currentTarget.checked);
+                    setMatchIndex(0);
+                  }}
+                />
+                数式内も検索
+              </label>
+            </div>
+          </div>
+        </Show>
+
+        <Show when={gotoOpen()}>
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Escape") {
+                setGotoOpen(false);
+                gridContainerRef.focus();
+              }
+            }}
+            style={{
+              position: "absolute",
+              top: "28px",
+              left: "52px",
+              "z-index": 30,
+              background: "#fff",
+              border: "1px solid #999",
+              "box-shadow": "0 4px 12px rgba(0,0,0,0.18)",
+              padding: "10px 12px",
+              display: "flex",
+              "flex-direction": "column",
+              gap: "6px",
+              "font-size": "12px",
+              "border-radius": "4px",
+            }}
+          >
+            <div style={{ "font-weight": "bold", color: "#333" }}>
+              指定セルへジャンプ (Ctrl+G / F5)
+            </div>
+
+            <div style={{ display: "flex", "align-items": "center", gap: "6px" }}>
+              <input
+                ref={gotoInputRef}
+                type="text"
+                placeholder="例: AA500 または A1:C10"
+                value={gotoTarget()}
+                onInput={(e) => {
+                  setGotoTarget(e.currentTarget.value);
+                  setGotoError("");
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    executeGoto();
+                  }
+                }}
+                style={{ width: "170px", padding: "3px 6px" }}
+              />
+              <button onClick={executeGoto}>移動</button>
+              <button
+                onClick={() => {
+                  setGotoOpen(false);
+                  gridContainerRef.focus();
+                }}
+                title="閉じる (Esc)"
+              >
+                ✕
+              </button>
+            </div>
+
+            <Show when={gotoError()}>
+              <div style={{ color: "#d93025", "font-size": "11px" }}>
+                {gotoError()}
+              </div>
+            </Show>
+          </div>
+        </Show>
+
+	
         {/* 水平スプリットノブ（右上端） */}
         <Show when={splitY() > 0}>
           <div
@@ -2792,6 +3199,7 @@ export function Spreadsheet() {
               width: `${activeLeftWidth()}px`,
               height: `${activeTopHeight()}px`,
               overflow: "hidden",
+	      "overflow-anchor": "none",
               "border-right": splitX() > 0 ? "none" : "2px solid #888",
               "border-bottom": splitY() > 0 ? "none" : "2px solid #888",
               "box-sizing": "border-box",
@@ -2819,6 +3227,7 @@ export function Spreadsheet() {
               height: `${activeTopHeight()}px`,
               "overflow-x": "hidden",
               "overflow-y": splitY() > 0 ? "auto" : "hidden",
+	       "overflow-anchor": "none",
               "border-bottom": splitY() > 0 ? "none" : "2px solid #888",
               "box-sizing": "border-box",
               "z-index": 3,
@@ -2844,6 +3253,7 @@ export function Spreadsheet() {
               width: `${activeLeftWidth()}px`,
               "overflow-x": splitX() > 0 ? "auto" : "hidden",
               "overflow-y": "hidden",
+                "overflow-anchor": "none",
               "border-right": splitX() > 0 ? "none" : "2px solid #888",
               "box-sizing": "border-box",
               "z-index": 3,
@@ -2867,6 +3277,7 @@ export function Spreadsheet() {
             right: 0,
             bottom: 0,
             overflow: "auto",
+	    "overflow-anchor": "none",
             outline: "none",
           }}
         >

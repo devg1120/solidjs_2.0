@@ -513,6 +513,7 @@ export function Spreadsheet() {
 
   const [isEditing, setIsEditing] = createSignal(false);
   const [isFormulaBarEditing, setIsFormulaBarEditing] = createSignal(false);
+  const [formulaBarExpanded, setFormulaBarExpanded] = createSignal(false);
 
   const [editBackup, setEditBackup] = createSignal("");
 
@@ -1557,6 +1558,29 @@ export function Spreadsheet() {
   const insertColLeft = () => shiftSheetAxis("col", activeCoord().col, 1);
   const deleteCurrentCol = () => shiftSheetAxis("col", activeCoord().col, -1);
 
+  // 行・列ヘッダー右クリックメニュー State
+  const [headerMenu, setHeaderMenu] = createSignal<{
+    type: "row" | "col";
+    index: number;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const openHeaderContextMenu = (
+    type: "row" | "col",
+    index: number,
+    e: MouseEvent,
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = gridContainerRef.parentElement!.getBoundingClientRect();
+    setHeaderMenu({
+      type,
+      index,
+      x: Math.min(VIEWPORT_W - 150, Math.max(4, e.clientX - rect.left)),
+      y: Math.min(VIEWPORT_H - 110, Math.max(4, e.clientY - rect.top)),
+    });
+  };
 
 
   // 編集開始・終了
@@ -2450,6 +2474,7 @@ export function Spreadsheet() {
 
   return (
     <div
+      onMouseDown={() => setHeaderMenu(null)}
       onMouseUp={() => {
         setIsDragging(false);
         setRefDragStart(null);
@@ -2457,26 +2482,30 @@ export function Spreadsheet() {
       style={{ "font-family": "sans-serif", "user-select": "none" }}
     >
       {/* 数式バー */}
-      <div style={{ "margin-bottom": "8px" }}>
-      {/*
-        <strong>{activeId()}: </strong>
-	*/}
-     <button
-       onClick={openGoto}
-       title="指定セルへ移動 (Ctrl+G / F5)"
-       style={{
-         "font-weight": "bold",
-         "min-width": "56px",
-         "margin-right": "4px",
-         cursor: "pointer",
-       }}
-     >
-       {activeId()}
-     </button>
+      {/* 数式バー */}
+      <div
+        style={{
+          display: "flex",
+          "align-items": "flex-start",
+          gap: "4px",
+          "margin-bottom": "8px",
+        }}
+      >
+        <button
+          onClick={openGoto}
+          title="指定セルへ移動 (Ctrl+G / F5)"
+          style={{
+            "font-weight": "bold",
+            "min-width": "56px",
+            height: "24px",
+            cursor: "pointer",
+          }}
+        >
+          {activeId()}
+        </button>
 
-
-        <input
-          style={{ width: "300px" }}
+        <textarea
+          rows={formulaBarExpanded() ? 4 : 1}
           value={getRawCell(activeId())[0]()}
           onMouseDown={(e) => e.stopPropagation()}
           onFocus={(e) => {
@@ -2503,20 +2532,70 @@ export function Spreadsheet() {
             if (e.key === "F4") {
               e.preventDefault();
               toggleAbsoluteRef(e.currentTarget);
-            } else if (e.key === "Enter") {
+            } else if (e.key === "Enter" && !e.altKey) {
               e.preventDefault();
               finishEditing();
               moveSelection(1, 0);
+            } else if (e.key === "Enter" && e.altKey) {
+              e.preventDefault();
+              const el = e.currentTarget;
+              const pos = el.selectionStart ?? el.value.length;
+              const end = el.selectionEnd ?? pos;
+              const val = getRawCell(activeId())[0]();
+              getRawCell(activeId())[1](
+                val.slice(0, pos) + "\n" + val.slice(end),
+              );
+              setFormulaBarExpanded(true);
+              queueMicrotask(() => el.setSelectionRange(pos + 1, pos + 1));
             } else if (e.key === "Escape") {
               e.preventDefault();
               finishEditing(true);
             }
           }}
+          style={{
+            width: "340px",
+            height: formulaBarExpanded() ? "76px" : "24px",
+            "line-height": "18px",
+            padding: "2px 6px",
+            "box-sizing": "border-box",
+            "font-family": "monospace",
+            "font-size": "13px",
+            resize: "none",
+            "white-space": formulaBarExpanded() ? "pre-wrap" : "nowrap",
+            "overflow-x": formulaBarExpanded() ? "hidden" : "auto",
+            "overflow-y": formulaBarExpanded() ? "auto" : "hidden",
+          }}
         />
 
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => setFormulaBarExpanded((prev) => !prev)}
+          title={
+            formulaBarExpanded()
+              ? "数式バーを1行に戻す"
+              : "数式バーを複数行に展開"
+          }
+          style={{
+            width: "24px",
+            height: "24px",
+            padding: 0,
+            cursor: "pointer",
+            background: formulaBarExpanded() ? "#d0e4ff" : "#f4f4f4",
+            border: "1px solid #ccc",
+            "font-size": "11px",
+          }}
+        >
+          {formulaBarExpanded() ? "▲" : "▼"}
+        </button>
 
         <span
-          style={{ "margin-left": "12px", "font-size": "12px", color: "#666" }}
+          style={{
+            "margin-left": "8px",
+            "font-size": "12px",
+            color: "#666",
+            "line-height": "24px",
+          }}
         >
           ({ROWS}行 × {COLS}列 仮想スクロール対応)
         </span>
@@ -3101,6 +3180,92 @@ export function Spreadsheet() {
           </div>
         </Show>
 
+        {/* 行番号・列ヘッダー右クリックメニュー */}
+        <Show when={headerMenu()}>
+          {(menu) => (
+            <div
+              onMouseDown={(e) => e.stopPropagation()}
+              style={{
+                position: "absolute",
+                top: `${menu().y}px`,
+                left: `${menu().x}px`,
+                "z-index": 40,
+                background: "#fff",
+                border: "1px solid #999",
+                "box-shadow": "0 4px 12px rgba(0,0,0,0.2)",
+                "border-radius": "4px",
+                padding: "4px 0",
+                "min-width": "140px",
+                "font-size": "12px",
+                display: "flex",
+                "flex-direction": "column",
+              }}
+            >
+              <div
+                style={{
+                  padding: "4px 12px",
+                  color: "#666",
+                  "border-bottom": "1px solid #eee",
+                  "font-weight": "bold",
+                }}
+              >
+                {menu().type === "row"
+                  ? `${menu().index + 1} 行目`
+                  : `${colToLetters(menu().index)} 列`}
+              </div>
+
+              <button
+                onClick={() => {
+                  shiftSheetAxis(menu().type, menu().index, 1);
+                  setHeaderMenu(null);
+                }}
+                style={{
+                  "text-align": "left",
+                  padding: "6px 12px",
+                  border: "none",
+                  background: "transparent",
+                  cursor: "pointer",
+                }}
+              >
+                {menu().type === "row" ? "上に1行挿入" : "左に1列挿入"}
+              </button>
+
+              <button
+                onClick={() => {
+                  shiftSheetAxis(menu().type, menu().index + 1, 1);
+                  setHeaderMenu(null);
+                }}
+                style={{
+                  "text-align": "left",
+                  padding: "6px 12px",
+                  border: "none",
+                  background: "transparent",
+                  cursor: "pointer",
+                }}
+              >
+                {menu().type === "row" ? "下に1行挿入" : "右に1列挿入"}
+              </button>
+
+              <button
+                onClick={() => {
+                  shiftSheetAxis(menu().type, menu().index, -1);
+                  setHeaderMenu(null);
+                }}
+                style={{
+                  "text-align": "left",
+                  padding: "6px 12px",
+                  border: "none",
+                  background: "transparent",
+                  color: "#d93025",
+                  cursor: "pointer",
+                }}
+              >
+                {menu().type === "row" ? "この行を削除" : "この列を削除"}
+              </button>
+            </div>
+          )}
+        </Show>
+
 	
         {/* 水平スプリットノブ（右上端） */}
         <Show when={splitY() > 0}>
@@ -3254,6 +3419,7 @@ export function Spreadsheet() {
               >
                 {(c) => (
                   <div
+	    onContextMenu={(e) => openHeaderContextMenu("col", c, e)}
                     style={{
                       position: "relative",
                       width: `${renderedColWidths[c][0]()}px`,
@@ -3324,6 +3490,7 @@ export function Spreadsheet() {
             >
               {(c) => (
                 <div
+	  onContextMenu={(e) => openHeaderContextMenu("col", c, e)}
                   style={{
                     position: "relative",
                     width: `${renderedColWidths[c][0]()}px`,
@@ -3394,6 +3561,7 @@ export function Spreadsheet() {
               >
                 {(r) => (
                   <div
+	    onContextMenu={(e) => openHeaderContextMenu("row", r, e)}
                     style={{
                       position: "relative",
                       width: "100%",
@@ -3458,6 +3626,7 @@ export function Spreadsheet() {
             >
               {(r) => (
                 <div
+	  onContextMenu={(e) => openHeaderContextMenu("row", r, e)}
                   style={{
                     position: "relative",
                     width: "100%",

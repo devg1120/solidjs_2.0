@@ -25,7 +25,10 @@ Spreadsheet.tsx.old47   仮想スクロール実装版 バグFIX
 Spreadsheet.tsx.old48   検索・置換機能の追加
 Spreadsheet.tsx.old49   GOTO機能の追加
 Spreadsheet.tsx.old50   行列の追加・削除機能
-Spreadsheet.tsx.old51   上部INPUT 編集機能バグFIX
+Spreadsheet.tsx.old51   数式バー 編集機能バグFIX
+Spreadsheet.tsx.old52   数式バー マルチ行対応
+Spreadsheet.tsx.old53   行・列ヘッダコンテキストメニュー（行列追加削除）
+
 
 
 

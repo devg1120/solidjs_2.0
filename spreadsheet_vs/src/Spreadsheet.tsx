@@ -905,6 +905,23 @@ export function Spreadsheet() {
     }
   };
 
+  // 罫線設定 State
+  const [borderStyle, setBorderStyle] = createSignal<
+    "solid" | "dashed" | "dotted" | "double"
+  >("solid");
+  const [borderWidth, setBorderWidth] = createSignal<"1px" | "2px" | "3px">(
+    "1px",
+  );
+  const [borderColor, setBorderColor] = createSignal("#000000");
+
+  // 現在の選択オプションから CSS border 値を生成（二重線は最低 3px 確保）
+  const buildBorderCss = () => {
+    const style = borderStyle();
+    const width =
+      style === "double" && borderWidth() === "1px" ? "3px" : borderWidth();
+    return `${width} ${style} ${borderColor()}`;
+  };
+
   const applyBorders = (
     mode: "all" | "outer" | "top" | "bottom" | "left" | "right" | "none",
     line = "1px solid #000000",
@@ -2792,6 +2809,7 @@ export function Spreadsheet() {
       </div>
 
       {/* 罫線・結合・分割・固定・履歴・JSONツールバー */}
+      
       <div
         style={{
           display: "flex",
@@ -2801,6 +2819,7 @@ export function Spreadsheet() {
           "flex-wrap": "wrap",
         }}
       >
+      {/*
         <button onClick={() => applyBorders("all", "1px solid #000000")}>
           格子
         </button>
@@ -2819,7 +2838,83 @@ export function Spreadsheet() {
         <button onClick={() => applyBorders("none")}>枠クリア</button>
 
         <span style={{ color: "#ccc" }}>|</span>
+	*/}
+        {/* 罫線：線種・太さ */}
+        <select
+          title="線種"
+          value={borderStyle()}
+          onChange={(e) =>
+            setBorderStyle(
+              e.currentTarget.value as "solid" | "dashed" | "dotted" | "double",
+            )
+          }
+          style={{ height: "24px", "font-size": "12px" }}
+        >
+          <option value="solid">実線</option>
+          <option value="dashed">破線</option>
+          <option value="dotted">点線</option>
+          <option value="double">二重線</option>
+        </select>
 
+        <select
+          title="線の太さ"
+          value={borderWidth()}
+          onChange={(e) =>
+            setBorderWidth(e.currentTarget.value as "1px" | "2px" | "3px")
+          }
+          style={{ height: "24px", "font-size": "12px" }}
+        >
+          <option value="1px">細 (1px)</option>
+          <option value="2px">中 (2px)</option>
+          <option value="3px">太 (3px)</option>
+        </select>
+        <input
+          type="color"
+          title="罫線の色"
+          value={borderColor()}
+          onInput={(e) => setBorderColor(e.currentTarget.value)}
+          style={{
+            width: "24px",
+            height: "24px",
+            padding: 0,
+            border: "1px solid #ccc",
+            cursor: "pointer",
+          }}
+        />
+
+        <button onClick={() => applyBorders("all", buildBorderCss())}>
+          格子
+        </button>
+        <button onClick={() => applyBorders("outer", buildBorderCss())}>
+          外枠
+        </button>
+        <button onClick={() => applyBorders("top", buildBorderCss())} title="上辺">
+          上
+        </button>
+        <button onClick={() => applyBorders("bottom", buildBorderCss())} title="下辺">
+          下
+        </button>
+        <button onClick={() => applyBorders("left", buildBorderCss())} title="左辺">
+          左
+        </button>
+        <button onClick={() => applyBorders("right", buildBorderCss())} title="右辺">
+          右
+        </button>
+        <button onClick={() => applyBorders("none")} title="選択範囲の罫線をすべて消去">
+          枠クリア
+        </button>
+
+      </div>
+
+      <div
+        style={{
+          display: "flex",
+          gap: "6px",
+          "margin-bottom": "8px",
+          "align-items": "center",
+          "flex-wrap": "wrap",
+        }}
+      >
         <button onClick={mergeSelection}>選択範囲を結合</button>
         <button onClick={() => mergeCells(1, 1)}>結合解除</button>
 

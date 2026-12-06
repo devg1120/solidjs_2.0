@@ -1029,6 +1029,117 @@ export function Spreadsheet() {
     (e.currentTarget as HTMLInputElement).value = "";
   };
 
+  // CSV エクスポート（Excel文字化け防止のため UTF-8 BOM 付き）
+  const exportCsv = () => {
+    let maxRow = -1;
+    let maxCol = -1;
+    for (const [id, [getRaw]] of rawCells.entries()) {
+      if (getRaw() !== "") {
+        const c = fromCellId(id);
+        if (c.row > maxRow) maxRow = c.row;
+        if (c.col > maxCol) maxCol = c.col;
+      }
+    }
+
+    const lines: string[] = [];
+    for (let r = 0; r <= maxRow; r++) {
+      const cols: string[] = [];
+      for (let c = 0; c <= maxCol; c++) {
+        const str = String(getComputedCell(toCellId({ row: r, col: c }))() ?? "");
+        const escaped = /[",\r\n]/.test(str)
+          ? `"${str.replace(/"/g, '""')}"`
+          : str;
+        cols.push(escaped);
+      }
+      lines.push(cols.join(","));
+    }
+
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "spreadsheet.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+  // RFC 4180 準拠の CSV パーサー（ダブルクォート内の改行・カンマ対応）
+  const parseCsvText = (text: string): string[][] => {
+    const clean = text.replace(/^\uFEFF/, ""); // UTF-8 BOM 除去
+    const rows: string[][] = [];
+    let row: string[] = [];
+    let field = "";
+    let inQuotes = false;
+
+    for (let i = 0; i < clean.length; i++) {
+      const ch = clean[i];
+      if (inQuotes) {
+        if (ch === '"' && clean[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else if (ch === '"') {
+          inQuotes = false;
+        } else {
+          field += ch;
+        }
+      } else {
+        if (ch === '"') {
+          inQuotes = true;
+        } else if (ch === ",") {
+          row.push(field);
+          field = "";
+        } else if (ch === "\r" && clean[i + 1] === "\n") {
+          row.push(field);
+          rows.push(row);
+          row = [];
+          field = "";
+          i++;
+        } else if (ch === "\n" || ch === "\r") {
+          row.push(field);
+          rows.push(row);
+          row = [];
+          field = "";
+        } else {
+          field += ch;
+        }
+      }
+    }
+    if (field !== "" || row.length > 0) {
+      row.push(field);
+      rows.push(row);
+    }
+    return rows;
+  };
+  // CSV インポート（現在の選択セルを起点に流し込み）
+  const importCsv = (e: Event) => {
+    const file = (e.currentTarget as HTMLInputElement).files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      pushHistory();
+      const rows = parseCsvText(String(reader.result ?? ""));
+      const start = activeCoord();
+
+      for (let r = 0; r < rows.length; r++) {
+        const targetRow = start.row + r;
+        if (targetRow >= ROWS) break;
+        for (let c = 0; c < rows[r].length; c++) {
+          const targetCol = start.col + c;
+          if (targetCol >= COLS) break;
+          getRawCell(toCellId({ row: targetRow, col: targetCol }))[1](
+            rows[r][c],
+          );
+        }
+      }
+      if (searchOpen()) setSearchVersion((v) => v + 1);
+      gridContainerRef.focus();
+    };
+    reader.readAsText(file, "UTF-8");
+    (e.currentTarget as HTMLInputElement).value = "";
+  };
+
   // Undo / Redo 履歴管理
   const [undoStack, setUndoStack] = createSignal<SheetSnapshot[]>([]);
   const [redoStack, setRedoStack] = createSignal<SheetSnapshot[]>([]);
@@ -3141,6 +3252,30 @@ export function Spreadsheet() {
             style={{ display: "none" }}
           />
         </label>
+
+        <span style={{ color: "#ccc" }}>|</span>
+        <button onClick={exportCsv} title="表示値をCSVファイルとして保存 (UTF-8 BOM付)">
+          CSV保存
+        </button>
+        <label
+          title="選択セルを起点にCSVデータを読み込み"
+          style={{
+            padding: "2px 8px",
+            border: "1px solid #ccc",
+            background: "#f4f4f4",
+            cursor: "pointer",
+            "font-size": "13px",
+          }}
+        >
+          CSV読込
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            onChange={importCsv}
+            style={{ display: "none" }}
+          />
+        </label>
+
       </div>
 
       {/* 4分割オーバーレイ＋2D仮想スクロール スプレッドシート本体 */}

@@ -1111,7 +1111,44 @@ export function Spreadsheet() {
     }
     return rows;
   };
-  // CSV インポート（現在の選択セルを起点に流し込み）
+  // CSV インポート（UTF-8 / Shift-JIS 自動判別・選択セル起点）
+  const importCsv = (e: Event) => {
+    const file = (e.currentTarget as HTMLInputElement).files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const buffer = reader.result as ArrayBuffer;
+      let text = "";
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+      } catch {
+        text = new TextDecoder("shift-jis").decode(buffer);
+      }
+
+      pushHistory();
+      const rows = parseCsvText(text);
+      const start = activeCoord();
+
+      for (let r = 0; r < rows.length; r++) {
+        const targetRow = start.row + r;
+        if (targetRow >= ROWS) break;
+        for (let c = 0; c < rows[r].length; c++) {
+          const targetCol = start.col + c;
+          if (targetCol >= COLS) break;
+          getRawCell(toCellId({ row: targetRow, col: targetCol }))[1](
+            rows[r][c],
+          );
+        }
+      }
+      if (searchOpen()) setSearchVersion((v) => v + 1);
+      gridContainerRef.focus();
+    };
+    reader.readAsArrayBuffer(file);
+    (e.currentTarget as HTMLInputElement).value = "";
+  };
+
+  /*
   const importCsv = (e: Event) => {
     const file = (e.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
@@ -1139,6 +1176,7 @@ export function Spreadsheet() {
     reader.readAsText(file, "UTF-8");
     (e.currentTarget as HTMLInputElement).value = "";
   };
+  */
 
   // Undo / Redo 履歴管理
   const [undoStack, setUndoStack] = createSignal<SheetSnapshot[]>([]);

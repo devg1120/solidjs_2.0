@@ -1600,6 +1600,66 @@ export function Spreadsheet() {
   };
 
 
+  // セル右クリックメニュー State & 操作関数
+  const [cellMenu, setCellMenu] = createSignal<{ x: number; y: number } | null>(
+    null,
+  );
+
+  const openCellContextMenu = (coord: Coord, e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setHeaderMenu(null);
+
+    // 選択範囲外で右クリックした場合はそのセルを選択
+    const b = selectionBounds();
+    const inRange =
+      coord.row >= b.minRow &&
+      coord.row <= b.maxRow &&
+      coord.col >= b.minCol &&
+      coord.col <= b.maxCol;
+    if (!inRange) {
+      setActiveCoord(coord);
+      setFocusCoord(coord);
+    }
+
+    const rect = gridContainerRef.parentElement!.getBoundingClientRect();
+    setCellMenu({
+      x: Math.min(VIEWPORT_W - 170, Math.max(4, e.clientX - rect.left)),
+      y: Math.min(VIEWPORT_H - 220, Math.max(4, e.clientY - rect.top)),
+    });
+  };
+
+  const cutSelection = () => {
+    pushHistory();
+    copySelection();
+    const { minRow, maxRow, minCol, maxCol } = selectionBounds();
+    for (let r = minRow; r <= maxRow; r++) {
+      for (let c = minCol; c <= maxCol; c++) {
+        getRawCell(toCellId({ row: r, col: c }))[1]("");
+      }
+    }
+  };
+
+  const clearSelectionValues = () => {
+    pushHistory();
+    const { minRow, maxRow, minCol, maxCol } = selectionBounds();
+    for (let r = minRow; r <= maxRow; r++) {
+      for (let c = minCol; c <= maxCol; c++) {
+        getRawCell(toCellId({ row: r, col: c }))[1]("");
+      }
+    }
+  };
+
+  const clearSelectionStyles = () => {
+    pushHistory();
+    const { minRow, maxRow, minCol, maxCol } = selectionBounds();
+    for (let r = minRow; r <= maxRow; r++) {
+      for (let c = minCol; c <= maxCol; c++) {
+        getCellStyle(toCellId({ row: r, col: c }))[1](defaultStyle());
+      }
+    }
+  };
+
   // 編集開始・終了
   const startEditing = (initialValue?: string) => {
     pushHistory();
@@ -2256,6 +2316,7 @@ export function Spreadsheet() {
             setActiveCoord({ row: r, col: c });
             startEditing();
           }}
+	  onContextMenu={(e) => openCellContextMenu({ row: r, col: c }, e)}
           style={{
             "border-top": getStyle().borders.top || "1px solid #ccc",
             "border-bottom": getStyle().borders.bottom,
@@ -2491,7 +2552,10 @@ export function Spreadsheet() {
 
   return (
     <div
-      onMouseDown={() => setHeaderMenu(null)}
+      onMouseDown={() => {
+	      setHeaderMenu(null);
+	      setCellMenu(null);
+      }}
       onMouseUp={() => {
         setIsDragging(false);
         setRefDragStart(null);
@@ -3205,6 +3269,141 @@ export function Spreadsheet() {
               </label>
             </div>
           </div>
+        </Show>
+
+        {/* セル内右クリックメニュー */}
+        <Show when={cellMenu()}>
+          {(menu) => {
+            const itemStyle = {
+              "text-align": "left" as const,
+              padding: "5px 12px",
+              border: "none",
+              background: "transparent",
+              cursor: "pointer",
+              "font-size": "12px",
+            };
+            return (
+              <div
+                onMouseDown={(e) => e.stopPropagation()}
+                style={{
+                  position: "absolute",
+                  top: `${menu().y}px`,
+                  left: `${menu().x}px`,
+                  "z-index": 40,
+                  background: "#fff",
+                  border: "1px solid #999",
+                  "box-shadow": "0 4px 12px rgba(0,0,0,0.2)",
+                  "border-radius": "4px",
+                  padding: "4px 0",
+                  "min-width": "165px",
+                  display: "flex",
+                  "flex-direction": "column",
+                }}
+              >
+                <button
+                  style={itemStyle}
+                  onClick={() => {
+                    cutSelection();
+                    setCellMenu(null);
+                    gridContainerRef.focus();
+                  }}
+                >
+                  切り取り (Ctrl+X)
+                </button>
+                <button
+                  style={itemStyle}
+                  onClick={() => {
+                    copySelection();
+                    setCellMenu(null);
+                    gridContainerRef.focus();
+                  }}
+                >
+                  コピー (Ctrl+C)
+                </button>
+                <button
+                  style={itemStyle}
+                  onClick={() => {
+                    pasteSelection(false);
+                    setCellMenu(null);
+                    gridContainerRef.focus();
+                  }}
+                >
+                  貼り付け (Ctrl+V)
+                </button>
+                <button
+                  style={itemStyle}
+                  onClick={() => {
+                    pasteSelection(true);
+                    setCellMenu(null);
+                    gridContainerRef.focus();
+                  }}
+                >
+                  書式も含めて貼り付け
+                </button>
+                <hr style={{ margin: "4px 0", border: "none", "border-top": "1px solid #eee" }} />
+
+                <button
+                  style={itemStyle}
+                  onClick={() => {
+                    clearSelectionValues();
+                    setCellMenu(null);
+                    gridContainerRef.focus();
+                  }}
+                >
+                  値をクリア (Delete)
+                </button>
+                <button
+                  style={itemStyle}
+                  onClick={() => {
+                    clearSelectionStyles();
+                    setCellMenu(null);
+                    gridContainerRef.focus();
+                  }}
+                >
+                  書式をクリア
+                </button>
+
+                <hr style={{ margin: "4px 0", border: "none", "border-top": "1px solid #eee" }} />
+
+                <button
+                  style={itemStyle}
+                  onClick={() => {
+                    insertRowAbove();
+                    setCellMenu(null);
+                  }}
+                >
+                  上に行を挿入
+                </button>
+                <button
+                  style={itemStyle}
+                  onClick={() => {
+                    insertColLeft();
+                    setCellMenu(null);
+                  }}
+                >
+                  左に列を挿入
+                </button>
+                <button
+                  style={{ ...itemStyle, color: "#d93025" }}
+                  onClick={() => {
+                    deleteCurrentRow();
+                    setCellMenu(null);
+                  }}
+                >
+                  行を削除
+                </button>
+                <button
+                  style={{ ...itemStyle, color: "#d93025" }}
+                  onClick={() => {
+                    deleteCurrentCol();
+                    setCellMenu(null);
+                  }}
+                >
+                  列を削除
+                </button>
+              </div>
+            );
+          }}
         </Show>
 
         <Show when={gotoOpen()}>

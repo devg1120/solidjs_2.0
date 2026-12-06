@@ -512,6 +512,8 @@ export function Spreadsheet() {
   const [isDragging, setIsDragging] = createSignal(false);
 
   const [isEditing, setIsEditing] = createSignal(false);
+  const [isFormulaBarEditing, setIsFormulaBarEditing] = createSignal(false);
+
   const [editBackup, setEditBackup] = createSignal("");
 
   const [refDragStart, setRefDragStart] = createSignal<Coord | null>(null);
@@ -1286,6 +1288,277 @@ export function Spreadsheet() {
     setGotoError("例: B10, A1:D20, 500 の形式で入力してください");
   };
 
+  // 行・列の挿入/削除に伴う数式内参照の自動調整（二重置換防止版）
+  const adjustFormulaForShift = (
+    expr: string,
+    axis: "row" | "col",
+    atIndex: number,
+    delta: number, // +1 = 挿入, -1 = 削除
+  ): string => {
+    if (!expr.startsWith("=")) return expr;
+
+    return expr.replace(
+      /"[^"]*"|\b(\$?)([A-Z]+)(\$?)([0-9]+)(?::(\$?)([A-Z]+)(\$?)([0-9]+))?\b/g,
+      (match, c1, col1, r1, row1, c2, col2, r2, row2) => {
+        if (match.startsWith('"')) return match;
+
+        // 1. 範囲参照 (例: C9:F9) の場合
+        if (col2 !== undefined) {
+          const s = fromCellId(`${col1}${row1}`);
+          const e = fromCellId(`${col2}${row2}`);
+          let minR = Math.min(s.row, e.row);
+          let maxR = Math.max(s.row, e.row);
+          let minC = Math.min(s.col, e.col);
+          let maxC = Math.max(s.col, e.col);
+
+          if (axis === "row") {
+            if (delta > 0) {
+              if (minR >= atIndex) minR++;
+              if (maxR >= atIndex) maxR++;
+            } else {
+              if (minR === atIndex && maxR === atIndex) return "#REF!";
+              if (minR > atIndex) minR--;
+              if (maxR >= atIndex) maxR--;
+            }
+          } else {
+            if (delta > 0) {
+              if (minC >= atIndex) minC++;
+              if (maxC >= atIndex) maxC++;
+            } else {
+              if (minC === atIndex && maxC === atIndex) return "#REF!";
+              if (minC > atIndex) minC--;
+              if (maxC >= atIndex) maxC--;
+            }
+          }
+          if (maxR >= ROWS || maxC >= COLS) return "#REF!";
+          return `${c1}${colToLetters(minC)}${r1}${minR + 1}:${c2}${colToLetters(maxC)}${r2}${maxR + 1}`;
+        }
+
+        // 2. 単一セル参照 (例: B5) の場合
+        const coord = fromCellId(`${col1}${row1}`);
+        if (axis === "row") {
+          if (delta < 0 && coord.row === atIndex) return "#REF!";
+          if (coord.row >= atIndex) {
+            const nextRow = coord.row + delta;
+            if (nextRow < 0 || nextRow >= ROWS) return "#REF!";
+            return `${c1}${col1}${r1}${nextRow + 1}`;
+          }
+        } else {
+          if (delta < 0 && coord.col === atIndex) return "#REF!";
+          if (coord.col >= atIndex) {
+            const nextCol = coord.col + delta;
+            if (nextCol < 0 || nextCol >= COLS) return "#REF!";
+            return `${c1}${colToLetters(nextCol)}${r1}${row1}`;
+          }
+        }
+        return match;
+      },
+    );
+  };
+
+  const adjustFormulaForShift__ = (
+    expr: string,
+    axis: "row" | "col",
+    atIndex: number,
+    delta: number, // +1 = 挿入, -1 = 削除
+  ): string => {
+    if (!expr.startsWith("=")) return expr;
+
+    const shiftSingleRef = (
+      colAbs: string,
+      colStr: string,
+      rowAbs: string,
+      rowStr: string,
+    ): string | null => {
+      const coord = fromCellId(`${colStr}${rowStr}`);
+      if (axis === "row") {
+        if (delta < 0 && coord.row === atIndex) return null; // 削除された行を参照
+        if (coord.row >= atIndex) {
+          const nextRow = coord.row + delta;
+          if (nextRow < 0 || nextRow >= ROWS) return null;
+          return `${colAbs}${colStr}${rowAbs}${nextRow + 1}`;
+        }
+      } else {
+        if (delta < 0 && coord.col === atIndex) return null; // 削除された列を参照
+        if (coord.col >= atIndex) {
+          const nextCol = coord.col + delta;
+          if (nextCol < 0 || nextCol >= COLS) return null;
+          return `${colAbs}${colToLetters(nextCol)}${rowAbs}${rowStr}`;
+        }
+      }
+      return `${colAbs}${colStr}${rowAbs}${rowStr}`;
+    };
+
+    // 1. 範囲参照 (例: A1:B10) の調整
+    const withRanges = expr.replace(
+      /"[^"]*"|\b(\$?)([A-Z]+)(\$?)([0-9]+):(\$?)([A-Z]+)(\$?)([0-9]+)\b/g,
+      (match, c1, col1, r1, row1, c2, col2, r2, row2) => {
+        if (match.startsWith('"')) return match;
+        const s = fromCellId(`${col1}${row1}`);
+        const e = fromCellId(`${col2}${row2}`);
+        let minR = Math.min(s.row, e.row);
+        let maxR = Math.max(s.row, e.row);
+        let minC = Math.min(s.col, e.col);
+        let maxC = Math.max(s.col, e.col);
+
+        if (axis === "row") {
+          if (delta > 0) {
+            if (minR >= atIndex) minR++;
+            if (maxR >= atIndex) maxR++;
+          } else {
+            if (minR === atIndex && maxR === atIndex) return "#REF!";
+            if (minR > atIndex) minR--;
+            if (maxR >= atIndex) maxR--;
+          }
+        } else {
+          if (delta > 0) {
+            if (minC >= atIndex) minC++;
+            if (maxC >= atIndex) maxC++;
+          } else {
+            if (minC === atIndex && maxC === atIndex) return "#REF!";
+            if (minC > atIndex) minC--;
+            if (maxC >= atIndex) maxC--;
+          }
+        }
+        return `${c1}${colToLetters(minC)}${r1}${minR + 1}:${c2}${colToLetters(maxC)}${r2}${maxR + 1}`;
+      },
+    );
+
+    // 2. 単一セル参照 (例: B5) の調整
+    return withRanges.replace(
+      /"[^"]*"|\b(\$?)([A-Z]+)(\$?)([0-9]+)\b/g,
+      (match, colAbs, colStr, rowAbs, rowStr) => {
+        if (match.startsWith('"')) return match;
+        return shiftSingleRef(colAbs, colStr, rowAbs, rowStr) ?? "#REF!";
+      },
+    );
+  };
+
+  // 行・列の挿入(delta=+1) / 削除(delta=-1) 共通処理
+  const shiftSheetAxis = (axis: "row" | "col", atIndex: number, delta: 1 | -1) => {
+    pushHistory();
+
+    // 1. 全セルの現在の値・書式を退避しつつリセット
+    const savedCells: { coord: Coord; val: string }[] = [];
+    for (const [id, [getRaw, setRaw]] of rawCells.entries()) {
+      const val = getRaw();
+      if (val !== "") {
+        savedCells.push({ coord: fromCellId(id), val });
+        setRaw("");
+      }
+    }
+
+    const savedStyles: { coord: Coord; style: CellStyle }[] = [];
+    for (const [id, [getSt, setSt]] of cellStyles.entries()) {
+      savedStyles.push({ coord: fromCellId(id), style: cloneStyle(getSt()) });
+      setSt(defaultStyle());
+    }
+    // 2. 値と書式を新しい座標へ再配置（数式内の参照も自動シフト）
+    for (const item of savedCells) {
+      const pos = axis === "row" ? item.coord.row : item.coord.col;
+      if (delta < 0 && pos === atIndex) continue; // 削除対象は除外
+      const nextPos = pos >= atIndex ? pos + delta : pos;
+      if (nextPos < 0 || nextPos >= (axis === "row" ? ROWS : COLS)) continue;
+
+      const nextCoord: Coord =
+        axis === "row"
+          ? { row: nextPos, col: item.coord.col }
+          : { row: item.coord.row, col: nextPos };
+      const nextVal = adjustFormulaForShift(item.val, axis, atIndex, delta);
+      getRawCell(toCellId(nextCoord))[1](nextVal);
+    }
+
+    for (const item of savedStyles) {
+      const pos = axis === "row" ? item.coord.row : item.coord.col;
+      if (delta < 0 && pos === atIndex) continue;
+      const nextPos = pos >= atIndex ? pos + delta : pos;
+      if (nextPos < 0 || nextPos >= (axis === "row" ? ROWS : COLS)) continue;
+
+      const nextCoord: Coord =
+        axis === "row"
+          ? { row: nextPos, col: item.coord.col }
+          : { row: item.coord.row, col: nextPos };
+      getCellStyle(toCellId(nextCoord))[1](item.style);
+    }
+
+    // 3. 結合セル（merges）の調整
+    const nextMerges: Record<string, MergeSpan> = {};
+    for (const [id, span] of Object.entries(merges())) {
+      const s = fromCellId(id);
+      const startPos = axis === "row" ? s.row : s.col;
+      const len = axis === "row" ? span.rowspan : span.colspan;
+      const endPos = startPos + len - 1;
+
+      if (delta > 0) {
+        const nextStart = startPos >= atIndex ? startPos + 1 : startPos;
+        const nextLen =
+          startPos < atIndex && endPos >= atIndex ? len + 1 : len;
+        const coord =
+          axis === "row"
+            ? { row: nextStart, col: s.col }
+            : { row: s.row, col: nextStart };
+        nextMerges[toCellId(coord)] =
+          axis === "row"
+            ? { rowspan: nextLen, colspan: span.colspan }
+            : { rowspan: span.rowspan, colspan: nextLen };
+      } else {
+        if (startPos === atIndex && len === 1) continue;
+        const nextStart = startPos > atIndex ? startPos - 1 : startPos;
+        const nextLen =
+          startPos <= atIndex && endPos >= atIndex ? len - 1 : len;
+        if (nextLen <= 1 && (axis === "row" ? span.colspan : span.rowspan) <= 1)
+          continue;
+        const coord =
+          axis === "row"
+            ? { row: nextStart, col: s.col }
+            : { row: s.row, col: nextStart };
+        nextMerges[toCellId(coord)] =
+          axis === "row"
+            ? { rowspan: nextLen, colspan: span.colspan }
+            : { rowspan: span.rowspan, colspan: nextLen };
+      }
+    }
+    setMerges(nextMerges);
+    // 4. 行高・列幅のスライド
+    if (axis === "row") {
+      const heights = rowHeights.map(([g]) => g());
+      if (delta > 0) {
+        heights.splice(atIndex, 0, 27);
+        heights.pop();
+      } else {
+        heights.splice(atIndex, 1);
+        heights.push(27);
+      }
+      heights.forEach((h, i) => {
+        rowHeights[i][1](h);
+        renderedRowHeights[i][1](h);
+      });
+    } else {
+      const widths = colWidths.map(([g]) => g());
+      if (delta > 0) {
+        widths.splice(atIndex, 0, 100);
+        widths.pop();
+      } else {
+        widths.splice(atIndex, 1);
+        widths.push(100);
+      }
+      widths.forEach((w, i) => {
+        colWidths[i][1](w);
+        renderedColWidths[i][1](w);
+      });
+    }
+
+    if (searchOpen()) setSearchVersion((v) => v + 1);
+    gridContainerRef.focus();
+  };
+
+  const insertRowAbove = () => shiftSheetAxis("row", activeCoord().row, 1);
+  const deleteCurrentRow = () => shiftSheetAxis("row", activeCoord().row, -1);
+  const insertColLeft = () => shiftSheetAxis("col", activeCoord().col, 1);
+  const deleteCurrentCol = () => shiftSheetAxis("col", activeCoord().col, -1);
+
+
+
   // 編集開始・終了
   const startEditing = (initialValue?: string) => {
     pushHistory();
@@ -1296,7 +1569,7 @@ export function Spreadsheet() {
     }
     setIsEditing(true);
   };
-
+/*
   const finishEditing = (cancel = false) => {
     setRefPreviewBounds(null);
     setRefSpan(null);
@@ -1306,6 +1579,19 @@ export function Spreadsheet() {
       setUndoStack((u) => u.slice(0, -1));
     }
     setIsEditing(false);
+    gridContainerRef.focus();
+  };
+*/
+  const finishEditing = (cancel = false) => {
+    setRefPreviewBounds(null);
+    setRefSpan(null);
+    if (cancel) {
+      const [, setRaw] = getRawCell(activeId());
+      setRaw(editBackup());
+      setUndoStack((u) => u.slice(0, -1));
+    }
+    setIsEditing(false);
+    setIsFormulaBarEditing(false);
     gridContainerRef.focus();
   };
 
@@ -1872,7 +2158,11 @@ export function Spreadsheet() {
       return pane === "body";
     };
 
-    const isCellEditing = () => isSelected() && isEditing() && isTopMostPane();
+    //const isCellEditing = () => isSelected() && isEditing() && isTopMostPane();
+
+    const isCellEditing = () =>
+      isSelected() && isEditing() && !isFormulaBarEditing() && isTopMostPane();
+
 
     return (
       <Show when={!hiddenCells().has(id)}>
@@ -2184,15 +2474,23 @@ export function Spreadsheet() {
        {activeId()}
      </button>
 
+
         <input
           style={{ width: "300px" }}
           value={getRawCell(activeId())[0]()}
+          onMouseDown={(e) => e.stopPropagation()}
           onFocus={(e) => {
             activeInputRef = e.currentTarget;
-            if (!isEditing()) startEditing();
+            if (!isEditing()) {
+              setIsFormulaBarEditing(true);
+              startEditing();
+            }
           }}
           onInput={(e) => {
-            if (!isEditing()) startEditing();
+            if (!isEditing()) {
+              setIsFormulaBarEditing(true);
+              startEditing();
+            }
             setRefSpan(null);
             setRefPreviewBounds(null);
             getRawCell(activeId())[1](e.currentTarget.value);
@@ -2215,6 +2513,8 @@ export function Spreadsheet() {
             }
           }}
         />
+
+
         <span
           style={{ "margin-left": "12px", "font-size": "12px", color: "#666" }}
         >
@@ -2443,6 +2743,22 @@ export function Spreadsheet() {
 
         <button onClick={mergeSelection}>選択範囲を結合</button>
         <button onClick={() => mergeCells(1, 1)}>結合解除</button>
+
+        <span style={{ color: "#ccc" }}>|</span>
+
+        <button onClick={insertRowAbove} title="選択セルの上に1行挿入">
+          行挿入
+        </button>
+        <button onClick={deleteCurrentRow} title="選択セルの行を削除">
+          行削除
+        </button>
+        <button onClick={insertColLeft} title="選択セルの左に1列挿入">
+          列挿入
+        </button>
+        <button onClick={deleteCurrentCol} title="選択セルの列を削除">
+          列削除
+        </button>
+
 
         <span style={{ color: "#ccc" }}>|</span>
 

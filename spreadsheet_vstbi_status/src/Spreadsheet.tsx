@@ -1225,7 +1225,6 @@ export function Spreadsheet() {
   });
 
   // キーボード移動時に画面外のセルへ自動スクロール追従
-
   createEffect(
     () => {
       const { row, col } = activeCoord();

@@ -46,13 +46,26 @@ type CellStyle = {
 };
 
 type MergeSpan = { rowspan: number; colspan: number };
-
+/*
 type SheetSnapshot = {
   cells: Record<string, string>;
   styles: Record<string, CellStyle>;
   colWidths: number[];
   rowHeights: number[];
   merges?: Record<string, MergeSpan>;
+};
+*/
+type SheetSnapshot = {
+  cells: Record<string, string>;
+  styles: Record<string, CellStyle>;
+  colWidths: number[];
+  rowHeights: number[];
+  merges?: Record<string, MergeSpan>;
+  // ▼ 追加：JSON保存時にも枠固定・分割状態を保持
+  freezeRows?: number;
+  freezeCols?: number;
+  splitX?: number;
+  splitY?: number;
 };
 
 type WorkbookSnapshot = {
@@ -63,7 +76,7 @@ type WorkbookSnapshot = {
     snapshot: SheetSnapshot;
   }[];
 };
-
+/*
 type SheetModel = {
   id: string;
   name: ReturnType<typeof createSignal<string>>;
@@ -79,6 +92,32 @@ type SheetModel = {
   focusCoord: ReturnType<typeof createSignal<Coord>>;
   undoStack: ReturnType<typeof createSignal<SheetSnapshot[]>>;
   redoStack: ReturnType<typeof createSignal<SheetSnapshot[]>>;
+};
+*/
+type SheetModel = {
+  id: string;
+  name: ReturnType<typeof createSignal<string>>;
+  rawCells: Map<string, ReturnType<typeof createSignal<string>>>;
+  computedCells: Map<string, () => string | number>;
+  cellStyles: Map<string, ReturnType<typeof createSignal<CellStyle>>>;
+  merges: ReturnType<typeof createSignal<Record<string, MergeSpan>>>;
+  colWidths: ReturnType<typeof createSignal<number>>[];
+  renderedColWidths: ReturnType<typeof createSignal<number>>[];
+  rowHeights: ReturnType<typeof createSignal<number>>[];
+  renderedRowHeights: ReturnType<typeof createSignal<number>>[];
+  activeCoord: ReturnType<typeof createSignal<Coord>>;
+  focusCoord: ReturnType<typeof createSignal<Coord>>;
+  undoStack: ReturnType<typeof createSignal<SheetSnapshot[]>>;
+  redoStack: ReturnType<typeof createSignal<SheetSnapshot[]>>;
+  // ▼ 追加：シート独立の枠固定・分割・スクロール位置
+  freezeRows: ReturnType<typeof createSignal<number>>;
+  freezeCols: ReturnType<typeof createSignal<number>>;
+  splitX: ReturnType<typeof createSignal<number>>;
+  splitY: ReturnType<typeof createSignal<number>>;
+  activePane: ReturnType<typeof createSignal<"corner" | "top" | "left" | "body">>;
+  scrollPos: ReturnType<typeof createSignal<{ top: number; left: number }>>;
+   topScrollTop: ReturnType<typeof createSignal<number>>;
+   leftScrollLeft: ReturnType<typeof createSignal<number>>;
 };
 
 const colToLetters = (col: number): string => {
@@ -301,6 +340,7 @@ export function Spreadsheet() {
   const rootOwner = getOwner();
 
   // 1. マルチシートの生成・管理（遅延初期化で10万セル×複数シートでも起動一瞬）
+  /*
   const createSheetModel = (id: string, initialName: string): SheetModel => ({
     id,
     name: createSignal(initialName),
@@ -316,6 +356,32 @@ export function Spreadsheet() {
     focusCoord: createSignal<Coord>({ row: 0, col: 0 }),
     undoStack: createSignal<SheetSnapshot[]>([]),
     redoStack: createSignal<SheetSnapshot[]>([]),
+  });
+  */
+  const createSheetModel = (id: string, initialName: string): SheetModel => ({
+    id,
+    name: createSignal(initialName),
+    rawCells: new Map(),
+    computedCells: new Map(),
+    cellStyles: new Map(),
+    merges: createSignal<Record<string, MergeSpan>>({}),
+    colWidths: Array.from({ length: COLS }, () => createSignal(100)),
+    renderedColWidths: Array.from({ length: COLS }, () => createSignal(100)),
+    rowHeights: Array.from({ length: ROWS }, () => createSignal(27)),
+    renderedRowHeights: Array.from({ length: ROWS }, () => createSignal(27)),
+    activeCoord: createSignal<Coord>({ row: 0, col: 0 }),
+    focusCoord: createSignal<Coord>({ row: 0, col: 0 }),
+    undoStack: createSignal<SheetSnapshot[]>([]),
+    redoStack: createSignal<SheetSnapshot[]>([]),
+    // ▼ 追加
+    freezeRows: createSignal(0),
+    freezeCols: createSignal(0),
+    splitX: createSignal(0),
+    splitY: createSignal(0),
+    activePane: createSignal<"corner" | "top" | "left" | "body">("body"),
+    scrollPos: createSignal({ top: 0, left: 0 }),
+      topScrollTop: createSignal(0),
+      leftScrollLeft: createSignal(0),
   });
 
   const [sheets, setSheets] = createSignal<SheetModel[]>([
@@ -1263,6 +1329,7 @@ export function Spreadsheet() {
   const [leftPaneScrollLeft, setLeftPaneScrollLeft] = createSignal(0);
 
   // ウィンドウ枠固定・4分割状態
+ /*
   const [freezeRows, setFreezeRows] = createSignal(0);
   const [freezeCols, setFreezeCols] = createSignal(0);
   const [splitX, setSplitX] = createSignal(0);
@@ -1270,6 +1337,53 @@ export function Spreadsheet() {
   const [activePane, setActivePane] = createSignal<
     "corner" | "top" | "left" | "body"
   >("body");
+*/
+
+  // ウィンドウ枠固定・4分割状態（アクティブシートへ委譲しシートごとに独立維持）
+  const freezeRows = () => activeSheet().freezeRows[0]();
+  const setFreezeRows = (v: number | ((p: number) => number)) =>
+    activeSheet().freezeRows[1](v as any);
+
+  const freezeCols = () => activeSheet().freezeCols[0]();
+  const setFreezeCols = (v: number | ((p: number) => number)) =>
+    activeSheet().freezeCols[1](v as any);
+
+  const splitX = () => activeSheet().splitX[0]();
+  const setSplitX = (v: number | ((p: number) => number)) =>
+    activeSheet().splitX[1](v as any);
+
+  const splitY = () => activeSheet().splitY[0]();
+  const setSplitY = (v: number | ((p: number) => number)) =>
+    activeSheet().splitY[1](v as any);
+
+  const activePane = () => activeSheet().activePane[0]();
+  const setActivePane = (
+    v:
+      | "corner"
+      | "top"
+      | "left"
+      | "body"
+      | ((
+          p: "corner" | "top" | "left" | "body",
+        ) => "corner" | "top" | "left" | "body"),
+  ) => activeSheet().activePane[1](v as any);
+
+
+  const saveCurrentScroll = () => {
+    if (!gridContainerRef) return;
+    activeSheet().scrollPos[1]({
+      top: gridContainerRef.scrollTop,
+      left: gridContainerRef.scrollLeft,
+    });
+    activeSheet().topScrollTop[1](
+      topFreezeRef ? topFreezeRef.scrollTop : topPaneScrollTop(),
+    );
+    activeSheet().leftScrollLeft[1](
+      leftFreezeRef ? leftFreezeRef.scrollLeft : leftPaneScrollLeft(),
+    );
+  };
+
+
 
   const freezeHeight = createMemo(() => rowOffsets()[freezeRows()]);
   const freezeWidth = createMemo(() => colOffsets()[freezeCols()]);
@@ -1329,6 +1443,59 @@ export function Spreadsheet() {
     }
   });
 
+
+  let isSwitchingSheet = false;
+
+  // シート切り替え時にそのシート固有のスクロール位置と分割ペイン位置を復元
+  createEffect(
+    () => activeSheet(),
+    (sheet) => {
+      isSwitchingSheet = true;
+      const saved = untrack(() => sheet.scrollPos[0]());
+      const savedTopY = untrack(() => sheet.topScrollTop[0]());
+      const savedLeftX = untrack(() => sheet.leftScrollLeft[0]()); // ◀ 追加
+      const hasSplitX = untrack(() => sheet.splitX[0]() > 0);
+      const hasSplitY = untrack(() => sheet.splitY[0]() > 0);
+
+      queueMicrotask(() => {
+        if (gridContainerRef) {
+          gridContainerRef.scrollTop = saved.top;
+          gridContainerRef.scrollLeft = saved.left;
+          syncScroll("body");
+
+          if (hasSplitY) {
+            setTopPaneScrollTop(savedTopY);
+            if (topFreezeRef) {
+              topFreezeRef.scrollLeft = saved.left;
+              topFreezeRef.scrollTop = savedTopY;
+            }
+            if (cornerSplitRef) {
+              cornerSplitRef.scrollTop = savedTopY;
+            }
+            if (leftRowHeaderRef) {
+              leftRowHeaderRef.scrollTop = savedTopY;
+            }
+          }
+
+          if (hasSplitX) {
+            setLeftPaneScrollLeft(savedLeftX); // ◀ saved.left から savedLeftX に変更
+            if (leftFreezeRef) {
+              leftFreezeRef.scrollLeft = savedLeftX; // ◀ savedLeftX に変更
+              leftFreezeRef.scrollTop = saved.top;
+            }
+            if (cornerSplitRef) {
+              cornerSplitRef.scrollLeft = savedLeftX; // ◀ savedLeftX に変更
+            }
+            if (topColHeaderRef) {
+              topColHeaderRef.scrollLeft = savedLeftX; // ◀ savedLeftX に変更
+            }
+          }
+        }
+        isSwitchingSheet = false;
+      });
+    },
+  );
+
   // キーボード移動時に画面外のセルへ自動スクロール追従
   createEffect(
     () => {
@@ -1345,7 +1512,7 @@ export function Spreadsheet() {
       };
     },
     ({ top, bottom, left, right, fH, fW }) => {
-      if (!gridContainerRef) return;
+      if (!gridContainerRef || isSwitchingSheet) return;
       const { scrollTop, scrollLeft, clientHeight, clientWidth } =
         gridContainerRef;
 
@@ -1362,6 +1529,9 @@ export function Spreadsheet() {
       }
     },
   );
+
+
+
 
   const startColResize = (colIdx: number, e: MouseEvent) => {
     e.preventDefault();
@@ -1482,7 +1652,7 @@ export function Spreadsheet() {
   };
 
 
-  const takeSheetSnapshot = (sheet = activeSheet()): SheetSnapshot => {
+ const takeSheetSnapshot = (sheet = activeSheet()): SheetSnapshot => {
     const cells: Record<string, string> = {};
     const styles: Record<string, CellStyle> = {};
     for (const [id, [getRaw]] of sheet.rawCells.entries()) {
@@ -1498,8 +1668,13 @@ export function Spreadsheet() {
       colWidths: sheet.colWidths.map(([getW]) => getW()),
       rowHeights: sheet.rowHeights.map(([getH]) => getH()),
       merges: structuredClone(sheet.merges[0]()),
+      freezeRows: sheet.freezeRows[0](),
+      freezeCols: sheet.freezeCols[0](),
+      splitX: sheet.splitX[0](),
+      splitY: sheet.splitY[0](),
     };
   };
+
 
   const applySheetSnapshot = (
     snap: SheetSnapshot,
@@ -1532,6 +1707,11 @@ export function Spreadsheet() {
       sheet.renderedRowHeights[i]?.[1](h);
     });
     sheet.merges[1](snap.merges ? structuredClone(snap.merges) : {});
+    sheet.freezeRows[1](snap.freezeRows ?? 0);
+    sheet.freezeCols[1](snap.freezeCols ?? 0);
+    sheet.splitX[1](snap.splitX ?? 0);
+    sheet.splitY[1](snap.splitY ?? 0);
+    sheet.activePane[1]("body");
   };
 
   // JSONエクスポート（全シートをWorkbookSnapshot v2形式で保存）
@@ -1555,6 +1735,8 @@ export function Spreadsheet() {
     a.click();
     URL.revokeObjectURL(url);
   };
+
+
 
   // JSONインポート（v2マルチシート形式・v1単一シート形式の両対応）
   const importJson = (e: Event) => {
@@ -1581,11 +1763,24 @@ export function Spreadsheet() {
             applySheetSnapshot(item.snapshot, m);
             return m;
           });
+/*
           setSheets(loadedSheets);
           const foundActive = loadedSheets.find(
             (s) => s.name[0]() === wb.activeSheetName,
           );
           setActiveSheetId((foundActive ?? loadedSheets[0]).id);
+*/
+          setSheets(loadedSheets);
+          const foundActive = loadedSheets.find(
+            (s) => s.name[0]() === wb.activeSheetName,
+          );
+          const nextActive = foundActive ?? loadedSheets[0];
+          setActiveSheetId(nextActive.id);
+          if (nextActive.splitX[0]() > 0 || nextActive.splitY[0]() > 0) {
+            syncSplitPaneScroll();
+          }
+
+
         } else {
           // 旧単一シート形式への後方互換
           applySheetSnapshot(rawParsed as SheetSnapshot, activeSheet());
@@ -2403,6 +2598,7 @@ export function Spreadsheet() {
     }
     const nextSheet = createSheetModel(`sheet-${Date.now()}`, name);
     setSheets((prev) => [...prev, nextSheet]);
+    saveCurrentScroll();
     setActiveSheetId(nextSheet.id);
     if (searchOpen()) setSearchVersion((v) => v + 1);
     gridContainerRef?.focus();
@@ -2416,6 +2612,7 @@ export function Spreadsheet() {
     const nextList = list.filter((s) => s.id !== id);
     setSheets(nextList);
     if (activeSheetId() === id) {
+      saveCurrentScroll();
       setActiveSheetId(nextList[Math.max(0, idx - 1)].id);
     }
     if (searchOpen()) setSearchVersion((v) => v + 1);
@@ -2424,6 +2621,7 @@ export function Spreadsheet() {
 
   const switchSheet = (id: string) => {
     if (id === activeSheetId()) return;
+     saveCurrentScroll();
     if (isEditing()) {
       const originSheet = editingSheet();
       const originId = toCellId(originSheet.activeCoord[0]());
@@ -2436,6 +2634,7 @@ export function Spreadsheet() {
       }
       finishEditing();
     }
+    saveCurrentScroll();
     setActiveSheetId(id);
     if (searchOpen()) setSearchVersion((v) => v + 1);
     gridContainerRef?.focus();

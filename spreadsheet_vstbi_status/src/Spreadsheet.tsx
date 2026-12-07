@@ -704,6 +704,32 @@ export function Spreadsheet() {
   const [focusCoord, setFocusCoord] = createSignal<Coord>({ row: 0, col: 0 });
   const [isDragging, setIsDragging] = createSignal(false);
 
+  const [headerDragMode, setHeaderDragMode] = createSignal<"row" | "col" | null>(null);
+
+  const selectEntireCol = (c: number, extend = false) => {
+    if (isEditing()) finishEditing();
+    if (extend) {
+      setActiveCoord((prev) => ({ row: 0, col: prev.col }));
+      setFocusCoord({ row: ROWS - 1, col: c });
+    } else {
+      setActiveCoord({ row: 0, col: c });
+      setFocusCoord({ row: ROWS - 1, col: c });
+    }
+    gridContainerRef.focus();
+  };
+
+  const selectEntireRow = (r: number, extend = false) => {
+    if (isEditing()) finishEditing();
+    if (extend) {
+      setActiveCoord((prev) => ({ row: prev.row, col: 0 }));
+      setFocusCoord({ row: r, col: COLS - 1 });
+    } else {
+      setActiveCoord({ row: r, col: 0 });
+      setFocusCoord({ row: r, col: COLS - 1 });
+    }
+    gridContainerRef.focus();
+  };
+
   const [isEditing, setIsEditing] = createSignal(false);
   const [isFormulaBarEditing, setIsFormulaBarEditing] = createSignal(false);
   const [formulaBarExpanded, setFormulaBarExpanded] = createSignal(false);
@@ -738,18 +764,29 @@ export function Spreadsheet() {
     };
   });
 
-  // 選択範囲のリアルタイム集計（合計・平均・個数・最小・最大）
+
+  // 選択範囲のリアルタイム集計（複数セル選択時のみ集計）
   const selectionStats = createMemo(() => {
     const { minRow, maxRow, minCol, maxCol } = selectionBounds();
     const totalCells = (maxRow - minRow + 1) * (maxCol - minCol + 1);
-    const rangeLabel =
-      totalCells === 1
-        ? toCellId({ row: minRow, col: minCol })
-        : `${toCellId({ row: minRow, col: minCol })}:${toCellId({ row: maxRow, col: maxCol })} (${maxRow - minRow + 1}行×${maxCol - minCol + 1}列)`;
+    const isMulti = totalCells > 1;
+    const rangeLabel = !isMulti
+      ? toCellId({ row: minRow, col: minCol })
+      : `${toCellId({ row: minRow, col: minCol })}:${toCellId({ row: maxRow, col: maxCol })} (${maxRow - minRow + 1}行×${maxCol - minCol + 1}列)`;
 
-    // 範囲が極端に広い場合（1万セル超）のフリーズ防止
-    if (totalCells > 10000) {
-      return { rangeLabel, count: 0, numCount: 0, sum: 0, avg: 0, min: 0, max: 0, overflow: true };
+    // 1セル選択時、または範囲が極端に広い場合（1万セル超）は集計をスキップ
+    if (!isMulti || totalCells > 10000) {
+      return {
+        isMulti,
+        rangeLabel,
+        count: 0,
+        numCount: 0,
+        sum: 0,
+        avg: 0,
+        min: 0,
+        max: 0,
+        overflow: totalCells > 10000,
+      };
     }
 
     let count = 0;
@@ -777,10 +814,10 @@ export function Spreadsheet() {
       }
     }
 
-    // 浮動小数点の丸め誤差対策（例: 0.1 + 0.2 = 0.30000000000000004 を防ぐ）
     const round10 = (n: number) => Math.round(n * 1e10) / 1e10;
 
     return {
+      isMulti,
       rangeLabel,
       count,
       numCount,
@@ -792,20 +829,11 @@ export function Spreadsheet() {
     };
   });
 
+
   // Solid 2.0 createProjection によるピンポイント選択状態更新
   const activeCellMap = createProjection<Record<string, boolean>>((draft) => {
     for (const key of Object.keys(draft)) draft[key] = false;
     draft[toCellId(activeCoord())] = true;
-  });
-
-  const rangeCellMap = createProjection<Record<string, boolean>>((draft) => {
-    for (const key of Object.keys(draft)) draft[key] = false;
-    const b = selectionBounds();
-    for (let r = b.minRow; r <= b.maxRow; r++) {
-      for (let c = b.minCol; c <= b.maxCol; c++) {
-        draft[toCellId({ row: r, col: c })] = true;
-      }
-    }
   });
 
   const refHighlightMap = createProjection<Record<string, boolean>>((draft) => {
@@ -1097,6 +1125,40 @@ export function Spreadsheet() {
       ? getVisibleRange(colOffsets(), leftPaneScrollLeft(), splitX(), COLS, 3)
       : { start: 0, end: freezeCols() - 1 },
   );
+
+
+  const rangeCellMap = createProjection<Record<string, boolean>>((draft) => {
+    for (const key of Object.keys(draft)) draft[key] = false;
+    const b = selectionBounds();
+    const rStart = Math.max(b.minRow, visibleBodyRows().start);
+    const rEnd = Math.min(b.maxRow, visibleBodyRows().end);
+    const cStart = Math.max(b.minCol, visibleBodyCols().start);
+    const cEnd = Math.min(b.maxCol, visibleBodyCols().end);
+
+    for (let r = rStart; r <= rEnd; r++) {
+      for (let c = cStart; c <= cEnd; c++) {
+        draft[toCellId({ row: r, col: c })] = true;
+      }
+    }
+    if (freezeRows() > 0 || splitY() > 0) {
+      const trStart = Math.max(b.minRow, visibleTopRows().start);
+      const trEnd = Math.min(b.maxRow, visibleTopRows().end);
+      for (let r = trStart; r <= trEnd; r++) {
+        for (let c = cStart; c <= cEnd; c++) {
+          draft[toCellId({ row: r, col: c })] = true;
+        }
+      }
+    }
+    if (freezeCols() > 0 || splitX() > 0) {
+      const lcStart = Math.max(b.minCol, visibleLeftCols().start);
+      const lcEnd = Math.min(b.maxCol, visibleLeftCols().end);
+      for (let r = rStart; r <= rEnd; r++) {
+        for (let c = lcStart; c <= lcEnd; c++) {
+          draft[toCellId({ row: r, col: c })] = true;
+        }
+      }
+    }
+  });
 
   // キーボード移動時に画面外のセルへ自動スクロール追従
 
@@ -3009,6 +3071,7 @@ export function Spreadsheet() {
       onMouseUp={() => {
         setIsDragging(false);
         setRefDragStart(null);
+	setHeaderDragMode(null);
       }}
       style={
         isFullSize()
@@ -4068,8 +4131,20 @@ export function Spreadsheet() {
                 )}
               >
                 {(c) => (
+
                   <div
-	    onContextMenu={(e) => openHeaderContextMenu("col", c, e)}
+                    onMouseDown={(e) => {
+                      if (e.button !== 0) return;
+                      e.preventDefault();
+                      selectEntireCol(c, e.shiftKey);
+                      if (!e.shiftKey) setHeaderDragMode("col");
+                    }}
+                    onMouseEnter={() => {
+                      if (headerDragMode() === "col") {
+                        setFocusCoord({ row: ROWS - 1, col: c });
+                      }
+                    }}
+                    onContextMenu={(e) => openHeaderContextMenu("col", c, e)}
                     style={{
                       position: "relative",
                       width: `${renderedColWidths[c][0]()}px`,
@@ -4078,6 +4153,12 @@ export function Spreadsheet() {
                         splitX() === 0 && c === freezeCols() - 1
                           ? "2px solid #888"
                           : "1px solid #ccc",
+                      background:
+                        c >= selectionBounds().minCol && c <= selectionBounds().maxCol
+                          ? "#d0e4ff"
+                          : splitX() === 0 && c < freezeCols()
+                            ? "#e8ecf2"
+                            : "transparent",
                       "box-sizing": "border-box",
                       display: "flex",
                       "align-items": "center",
@@ -4085,8 +4166,11 @@ export function Spreadsheet() {
                       "font-weight": "bold",
                       "font-size": "13px",
                       "flex-shrink": 0,
+                      cursor: "pointer",
                     }}
                   >
+
+
                     {colToLetters(c)}
                     <div
                       onMouseDown={(e) => startColResize(c, e)}
@@ -4135,12 +4219,25 @@ export function Spreadsheet() {
                 "flex-shrink": 0,
               }}
             />
+
+
             <For
               each={indexSlice(visibleBodyCols().start, visibleBodyCols().end)}
             >
               {(c) => (
                 <div
-	  onContextMenu={(e) => openHeaderContextMenu("col", c, e)}
+                  onMouseDown={(e) => {
+                    if (e.button !== 0) return;
+                    e.preventDefault();
+                    selectEntireCol(c, e.shiftKey);
+                    if (!e.shiftKey) setHeaderDragMode("col");
+                  }}
+                  onMouseEnter={() => {
+                    if (headerDragMode() === "col") {
+                      setFocusCoord({ row: ROWS - 1, col: c });
+                    }
+                  }}
+                  onContextMenu={(e) => openHeaderContextMenu("col", c, e)}
                   style={{
                     position: "relative",
                     width: `${renderedColWidths[c][0]()}px`,
@@ -4150,9 +4247,11 @@ export function Spreadsheet() {
                         ? "2px solid #888"
                         : "1px solid #ccc",
                     background:
-                      splitX() === 0 && c < freezeCols()
-                        ? "#e8ecf2"
-                        : "transparent",
+                      c >= selectionBounds().minCol && c <= selectionBounds().maxCol
+                        ? "#d0e4ff"
+                        : splitX() === 0 && c < freezeCols()
+                          ? "#e8ecf2"
+                          : "transparent",
                     "box-sizing": "border-box",
                     display: "flex",
                     "align-items": "center",
@@ -4160,6 +4259,7 @@ export function Spreadsheet() {
                     "font-weight": "bold",
                     "font-size": "13px",
                     "flex-shrink": 0,
+                    cursor: "pointer",
                   }}
                 >
                   {colToLetters(c)}
@@ -4177,6 +4277,7 @@ export function Spreadsheet() {
                 </div>
               )}
             </For>
+
           </div>
         </div>
 
@@ -4210,8 +4311,20 @@ export function Spreadsheet() {
                 each={indexSlice(visibleTopRows().start, visibleTopRows().end)}
               >
                 {(r) => (
+
                   <div
-	    onContextMenu={(e) => openHeaderContextMenu("row", r, e)}
+                    onMouseDown={(e) => {
+                      if (e.button !== 0) return;
+                      e.preventDefault();
+                      selectEntireRow(r, e.shiftKey);
+                      if (!e.shiftKey) setHeaderDragMode("row");
+                    }}
+                    onMouseEnter={() => {
+                      if (headerDragMode() === "row") {
+                        setFocusCoord({ row: r, col: COLS - 1 });
+                      }
+                    }}
+                    onContextMenu={(e) => openHeaderContextMenu("row", r, e)}
                     style={{
                       position: "relative",
                       width: "100%",
@@ -4220,13 +4333,22 @@ export function Spreadsheet() {
                         splitY() === 0 && r === freezeRows() - 1
                           ? "2px solid #888"
                           : "1px solid #ccc",
+                      background:
+                        r >= selectionBounds().minRow && r <= selectionBounds().maxRow
+                          ? "#d0e4ff"
+                          : splitY() === 0 && r < freezeRows()
+                            ? "#e8ecf2"
+                            : "transparent",
                       "box-sizing": "border-box",
                       display: "flex",
                       "align-items": "center",
                       "justify-content": "center",
                       "font-size": "13px",
+                      cursor: "pointer",
                     }}
                   >
+
+
                     {r + 1}
                     <div
                       onMouseDown={(e) => startRowResize(r, e)}
@@ -4276,7 +4398,18 @@ export function Spreadsheet() {
             >
               {(r) => (
                 <div
-	  onContextMenu={(e) => openHeaderContextMenu("row", r, e)}
+                  onMouseDown={(e) => {
+                    if (e.button !== 0) return;
+                    e.preventDefault();
+                    selectEntireRow(r, e.shiftKey);
+                    if (!e.shiftKey) setHeaderDragMode("row");
+                  }}
+                  onMouseEnter={() => {
+                    if (headerDragMode() === "row") {
+                      setFocusCoord({ row: r, col: COLS - 1 });
+                    }
+                  }}
+                  onContextMenu={(e) => openHeaderContextMenu("row", r, e)}
                   style={{
                     position: "relative",
                     width: "100%",
@@ -4286,14 +4419,17 @@ export function Spreadsheet() {
                         ? "2px solid #888"
                         : "1px solid #ccc",
                     background:
-                      splitY() === 0 && r < freezeRows()
-                        ? "#e8ecf2"
-                        : "transparent",
+                      r >= selectionBounds().minRow && r <= selectionBounds().maxRow
+                        ? "#d0e4ff"
+                        : splitY() === 0 && r < freezeRows()
+                          ? "#e8ecf2"
+                          : "transparent",
                     "box-sizing": "border-box",
                     display: "flex",
                     "align-items": "center",
                     "justify-content": "center",
                     "font-size": "13px",
+                    cursor: "pointer",
                   }}
                 >
                   {r + 1}
@@ -4311,6 +4447,7 @@ export function Spreadsheet() {
                 </div>
               )}
             </For>
+
           </div>
         </div>
 
@@ -4445,12 +4582,15 @@ export function Spreadsheet() {
         {/* 左側：選択範囲と状態 */}
         <div style={{ display: "flex", gap: "12px", "align-items": "center" }}>
           <span>選択: <strong>{selectionStats().rangeLabel}</strong></span>
+	  {/*
           <Show when={isEditing()}>
             <span style={{ color: "#0066cc", "font-weight": "bold" }}>● 編集中</span>
           </Show>
+	  */}
         </div>
 
         {/* 右側：集計結果（数値が1つ以上ある場合のみ合計・平均などを表示） */}
+	<Show when={selectionStats().isMulti}>
         <div style={{ display: "flex", gap: "12px", "align-items": "center" }}>
           <Show when={selectionStats().overflow}>
             <span style={{ color: "#888" }}>範囲が大きすぎます</span>
@@ -4468,6 +4608,7 @@ export function Spreadsheet() {
             <span>合計: <strong>{selectionStats().sum.toLocaleString()}</strong></span>
           </Show>
         </div>
+	</Show>
       </div>
 
     </div>

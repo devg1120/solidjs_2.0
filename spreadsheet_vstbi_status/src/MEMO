@@ -35,6 +35,9 @@ Spreadsheet.tsx.old57   CSV読み込み SJIS対応
 Spreadsheet.tsx.old58   sheet size 100% Full 
 Spreadsheet.tsx.old59   toolbar icon
 Spreadsheet.tsx.old60   status bar
+Spreadsheet.tsx.old61   cell format TODAY  DATE
+Spreadsheet.tsx.old62   col/row cellect status bar up
+
 
 
 

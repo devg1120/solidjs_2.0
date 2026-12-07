@@ -763,10 +763,58 @@ export function Spreadsheet() {
     };
   };
 
+
+  //const VIEWPORT_W = 650;
+  //const VIEWPORT_H = 360;
+  const [isFullSize, setIsFullSize] = createSignal(false);
+
+  const toggleFullSize = () => {
+    const prevW = gridContainerRef.clientWidth;
+    const prevH = gridContainerRef.clientHeight;
+    const nextFull = !isFullSize();
+
+    setIsFullSize(nextFull);
+
+    // ウィンドウ分割中の場合、新しい画面サイズに合わせて分割位置の比率を維持する
+    queueMicrotask(() => {
+      if (splitX() > 0 && prevW > 0) {
+        const ratioX = splitX() / prevW;
+        setSplitX(Math.floor(gridContainerRef.clientWidth * ratioX));
+      }
+      if (splitY() > 0 && prevH > 0) {
+        const ratioY = splitY() / prevH;
+        setSplitY(Math.floor(gridContainerRef.clientHeight * ratioY));
+      }
+      syncScroll("body");
+      gridContainerRef.focus();
+    });
+  };
+
+  const [viewportSize, setViewportSize] = createSignal({
+    w: VIEWPORT_W,
+    h: VIEWPORT_H,
+  });
+
+  const viewportObserver = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      const { width, height } = entry.contentRect;
+      if (width > 0 && height > 0) {
+        setViewportSize({ w: width, h: height });
+      }
+    }
+  });
+
+  onCleanup(() => {
+    viewportObserver.disconnect();
+  });
+
+
+
   // スクロール位置のSignal
   const [bodyScroll, setBodyScroll] = createSignal({ top: 0, left: 0 });
   const [topPaneScrollTop, setTopPaneScrollTop] = createSignal(0);
   const [leftPaneScrollLeft, setLeftPaneScrollLeft] = createSignal(0);
+
 
   // ウィンドウ枠固定・4分割状態
   const [freezeRows, setFreezeRows] = createSignal(0);
@@ -785,11 +833,13 @@ export function Spreadsheet() {
 
   // 各ペインの可視範囲（2D仮想スクロール）
   const visibleBodyRows = createMemo(() =>
-    getVisibleRange(rowOffsets(), bodyScroll().top, VIEWPORT_H, ROWS, 10),
+    getVisibleRange(rowOffsets(), bodyScroll().top, viewportSize().h, ROWS, 10),
   );
   const visibleBodyCols = createMemo(() =>
-    getVisibleRange(colOffsets(), bodyScroll().left, VIEWPORT_W, COLS, 3),
+    getVisibleRange(colOffsets(), bodyScroll().left, viewportSize().w, COLS, 3),
   );
+
+
   const visibleTopRows = createMemo(() =>
     splitY() > 0
       ? getVisibleRange(rowOffsets(), topPaneScrollTop(), splitY(), ROWS, 5)
@@ -1743,8 +1793,10 @@ export function Spreadsheet() {
     setHeaderMenu({
       type,
       index,
-      x: Math.min(VIEWPORT_W - 150, Math.max(4, e.clientX - rect.left)),
-      y: Math.min(VIEWPORT_H - 110, Math.max(4, e.clientY - rect.top)),
+      //x: Math.min(VIEWPORT_W - 150, Math.max(4, e.clientX - rect.left)),
+      x: Math.min(viewportSize().w - 150, Math.max(4, e.clientX - rect.left)),
+      //y: Math.min(VIEWPORT_H - 110, Math.max(4, e.clientY - rect.top)),
+      y: Math.min(viewportSize().h - 110, Math.max(4, e.clientY - rect.top)),
     });
   };
 
@@ -1773,8 +1825,10 @@ export function Spreadsheet() {
 
     const rect = gridContainerRef.parentElement!.getBoundingClientRect();
     setCellMenu({
-      x: Math.min(VIEWPORT_W - 170, Math.max(4, e.clientX - rect.left)),
-      y: Math.min(VIEWPORT_H - 220, Math.max(4, e.clientY - rect.top)),
+      //x: Math.min(VIEWPORT_W - 170, Math.max(4, e.clientX - rect.left)),
+      x: Math.min(viewportSize().w - 170, Math.max(4, e.clientX - rect.left)),
+      //y: Math.min(VIEWPORT_H - 220, Math.max(4, e.clientY - rect.top)),
+      y: Math.min(viewportSize().h - 220, Math.max(4, e.clientY - rect.top)),
     });
   };
 
@@ -2709,7 +2763,27 @@ export function Spreadsheet() {
         setIsDragging(false);
         setRefDragStart(null);
       }}
-      style={{ "font-family": "sans-serif", "user-select": "none" }}
+      style={
+        isFullSize()
+          ? {
+              position: "fixed",
+              inset: 0,
+              "z-index": 1000,
+              background: "#ffffff",
+              padding: "12px",
+              display: "flex",
+              "flex-direction": "column",
+              "box-sizing": "border-box",
+              "font-family": "sans-serif",
+              "user-select": "none",
+	      "text-align": "left",
+            }
+          : {
+              "font-family": "sans-serif",
+              "user-select": "none",
+	      "text-align": "left",
+            }
+      }
     >
       {/* 数式バー */}
       {/* 数式バー */}
@@ -3314,17 +3388,33 @@ export function Spreadsheet() {
           />
         </label>
 
+        <span style={{ color: "#ccc" }}>|</span>
+
+        {/* ▼ 100%サイズ切り替えボタンを追加 */}
+        <button
+          onClick={toggleFullSize}
+          style={{
+            background: isFullSize() ? "#d0e4ff" : "#f4f4f4",
+            "font-weight": isFullSize() ? "bold" : "normal",
+          }}
+        >
+          {isFullSize() ? "通常サイズに戻す (650×360)" : "100%サイズ表示"}
+        </button>
+
       </div>
 
       {/* 4分割オーバーレイ＋2D仮想スクロール スプレッドシート本体 */}
       <div
         style={{
           position: "relative",
-          width: `${VIEWPORT_W}px`,
-          height: `${VIEWPORT_H}px`,
+          width: isFullSize() ? "100%" : `${VIEWPORT_W}px`,
+          height: isFullSize() ? "auto" : `${VIEWPORT_H}px`,
+          flex: isFullSize() ? 1 : "none",
+          "min-height": 0,
           border: "1px solid #999",
           overflow: "hidden",
         }}
+
       >
         <style>{`
           .no-scrollbar::-webkit-scrollbar { display: none; }
@@ -4218,7 +4308,10 @@ export function Spreadsheet() {
 
         {/* 4. データグリッド本体（スクロール領域・キーボード受付） */}
         <div
-          ref={gridContainerRef}
+         ref={(el) => {
+            gridContainerRef = el;
+            viewportObserver.observe(el);
+          }}
           tabIndex={0}
           onKeyDown={handleGridKeyDown}
           onScroll={() => syncScroll("body")}

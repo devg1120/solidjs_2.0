@@ -335,6 +335,31 @@ export function Spreadsheet() {
     return refs;
   };
 
+  // 数式内の参照グループ一覧を抽出（グループごとに色分けするため配列の配列で返す）
+  const extractRefGroups = (expr: string): string[][] => {
+    if (!expr.startsWith("=")) return [];
+    const groups: string[][] = [];
+    // 文字列リテラルを除外
+    const body = expr.slice(1).replace(/"[^"]*"/g, "");
+
+    // 1. 範囲参照 (A1:B5)
+    const withoutRanges = body.replace(
+      /\$?([A-Z]+)\$?([0-9]+):\$?([A-Z]+)\$?([0-9]+)\b/g,
+      (_, sCol, sRow, eCol, eRow) => {
+        groups.push(expandRange(`${sCol}${sRow}`, `${eCol}${eRow}`));
+        return " ";
+      },
+    );
+
+    // 2. 単一セル参照 (C5)
+    withoutRanges.replace(/\$?([A-Z]+)\$?([0-9]+)\b/g, (_, col, row) => {
+      groups.push([`${col}${row}`]);
+      return " ";
+    });
+
+    return groups;
+  };
+
   // 循環参照の事前検知
   const hasCycle = (startId: string): boolean => {
     const visited = new Set<string>();
@@ -836,13 +861,52 @@ export function Spreadsheet() {
     draft[toCellId(activeCoord())] = true;
   });
 
-  const refHighlightMap = createProjection<Record<string, boolean>>((draft) => {
-    for (const key of Object.keys(draft)) draft[key] = false;
+/*
+  // 編集中数式の参照セルに色番号 (1〜5) を割り当てるプロジェクション
+  const refHighlightMap = createProjection<Record<string, number>>((draft) => {
+    for (const key of Object.keys(draft)) draft[key] = 0;
+
+    // 編集中かつ数式であれば、式に含まれる全参照範囲を色分け登録
+    if (isEditing()) {
+      const raw = getRawCell(activeId())[0]();
+      if (raw.startsWith("=")) {
+        const groups = extractRefGroups(raw);
+        groups.forEach((ids, idx) => {
+          const colorIdx = (idx % 5) + 1; // 1〜5の色をローテーション
+          for (const id of ids) {
+            draft[id] = colorIdx;
+          }
+        });
+      }
+    }
+
+    // マウスドラッグで範囲選択中のプレビューも上書き反映
     const b = refPreviewBounds();
-    if (!b) return;
-    for (let r = b.minRow; r <= b.maxRow; r++) {
-      for (let c = b.minCol; c <= b.maxCol; c++) {
-        draft[toCellId({ row: r, col: c })] = true;
+    if (b) {
+      for (let r = b.minRow; r <= b.maxRow; r++) {
+        for (let c = b.minCol; c <= b.maxCol; c++) {
+          draft[toCellId({ row: r, col: c })] = 1;
+        }
+      }
+    }
+  });
+*/
+
+  // 編集中数式の参照セルに色番号 (1〜5) を割り当てるプロジェクション
+  const refHighlightMap = createProjection<Record<string, number>>((draft) => {
+    for (const key of Object.keys(draft)) draft[key] = 0;
+
+    // 編集中かつ数式であれば、式に含まれる全参照範囲を順番通りに色分け登録
+    if (isEditing()) {
+      const raw = getRawCell(activeId())[0]();
+      if (raw.startsWith("=")) {
+        const groups = extractRefGroups(raw);
+        groups.forEach((ids, idx) => {
+          const colorIdx = (idx % 5) + 1; // 1つ目=1, 2つ目=2, 3つ目=3... とリアルタイムに割り当て
+          for (const id of ids) {
+            draft[id] = colorIdx;
+          }
+        });
       }
     }
   });
@@ -2776,6 +2840,17 @@ export function Spreadsheet() {
     const isCellEditing = () =>
       isSelected() && isEditing() && !isFormulaBarEditing() && isTopMostPane();
 
+    // renderCell 内の変数定義部分
+    const refColorIdx = () => refHighlightMap[id] ?? 0;
+
+    const REF_STYLES = [
+      null,
+      { border: "#e67e22", bg: "#fff4e6" }, // 2: オレンジ
+      { border: "#2e7d32", bg: "#e8f5e9" }, // 3: 緑
+      { border: "#8e24aa", bg: "#f3e5f5" }, // 4: 紫
+      { border: "#d81b60", bg: "#fce4ec" }, // 5: ピンク
+      { border: "#0066cc", bg: "#e8f2ff" }, // 1: 青
+    ];
 
     return (
       <Show when={!hiddenCells().has(id)}>
@@ -2834,21 +2909,25 @@ export function Spreadsheet() {
             "border-bottom": getStyle().borders.bottom,
             "border-left": getStyle().borders.left || "1px solid #ccc",
             "border-right": getStyle().borders.right,
+
             outline: isSelected()
               ? "2px solid #0066cc"
-              : isRefHighlighted()
-                ? "2px dashed #e67e22"
+              : refColorIdx() > 0
+                //? `2px dashed ${REF_STYLES[refColorIdx()]!.border}`
+                ? `1px dotted ${REF_STYLES[refColorIdx()]!.border}`
                 : "none",
             "outline-offset": "-2px",
 
             background:
-              isRefHighlighted() && !isSelected()
-                ? "#fff4e6"
+              refColorIdx() > 0 && !isSelected()
+                ? REF_STYLES[refColorIdx()]!.bg
                 : isSearchMatch() && !isSelected()
                   ? "#fff3bf"
                   : isCellInRange() && !isSelected()
                     ? "#e8f2ff"
                     : getStyle().bg,
+
+
 
             padding: "4px",
             height: `${rowHeights[r][0]()}px`,

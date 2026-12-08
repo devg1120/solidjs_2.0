@@ -29,6 +29,43 @@ type NumberFormatType =
   | "date_ymd"
   | "date_md";
 
+type FontFamilyType =
+  | "sans"
+  | "gothic"
+  | "mincho"
+  | "mono";
+
+const FONT_FAMILIES: {
+  value: FontFamilyType;
+  label: string;
+  css: string;
+}[] = [
+  {
+    value: "sans",
+    label: "標準 (Sans-serif)",
+    css: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+  },
+  {
+    value: "gothic",
+    label: "ゴシック体 (Noto Sans JP)",
+    css: '"Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif',
+  },
+  {
+    value: "mincho",
+    label: "明朝体 (Mincho)",
+    css: '"Hiragino Mincho ProN", "Yu Mincho", "MS PMincho", serif',
+  },
+  {
+    value: "mono",
+    label: "等幅フォント (Monospace)",
+    css: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+  },
+];
+
+const getFontFamilyCss = (font?: FontFamilyType): string =>
+  FONT_FAMILIES.find((f) => f.value === (font ?? "sans"))?.css ??
+  FONT_FAMILIES[0].css;
+
 type CellStyle = {
   align: "left" | "center" | "right";
   vAlign: "top" | "middle" | "bottom";
@@ -40,9 +77,11 @@ type CellStyle = {
   bg: string;
   color: string;
   fontSize: number;
+  fontFamily?: FontFamilyType; // ← 追加
   borders: BorderSide;
   numFormat?: NumberFormatType;
 };
+
 
 type MergeSpan = { rowspan: number; colspan: number };
 
@@ -150,9 +189,11 @@ const defaultStyle = (): CellStyle => ({
   bg: "#ffffff",
   color: "#000000",
   fontSize: 12,
+  fontFamily: "sans",
   borders: { top: "", bottom: "", left: "", right: "" },
   numFormat: "general",
 });
+
 
 const formatCellValue = (
   val: string | number | undefined,
@@ -1381,6 +1422,44 @@ export function Spreadsheet() {
       end: Math.min(totalCount - 1, rawEnd + overscan),
     };
   };
+
+const [fontMenuOpen, setFontMenuOpen] = createSignal(false);
+const [draftFont, setDraftFont] = createSignal<CellStyle>(defaultStyle());
+
+const openFontMenu = () => {
+  // 現在のアクティブセルのスタイルを初期値としてコピー
+  setDraftFont(cloneStyle(currentStyle()));
+  setFontMenuOpen((prev) => !prev);
+};
+
+const applyDraftFont = () => {
+  const d = draftFont();
+  updateActiveStyle({
+    fontFamily: d.fontFamily ?? "sans",
+    fontSize: d.fontSize,
+    bold: d.bold,
+    italic: d.italic,
+    underline: d.underline,
+    strike: d.strike,
+    color: d.color,
+    bg: d.bg,
+  });
+  setFontMenuOpen(false);
+};
+
+const resetDraftFont = () => {
+  setDraftFont((prev) => ({
+    ...prev,
+    fontFamily: "sans",
+    fontSize: 12,
+    bold: false,
+    italic: false,
+    underline: false,
+    strike: false,
+    color: "#000000",
+    bg: "#ffffff",
+  }));
+};
 
   const [isFullSize, setIsFullSize] = createSignal(false);
 
@@ -3363,6 +3442,7 @@ createEffect(
             "vertical-align": getStyle().vAlign,
             "white-space": getStyle().wrap ? "pre-wrap" : "nowrap",
             "word-break": getStyle().wrap ? "break-word" : "normal",
+	    "font-family": getFontFamilyCss(getStyle().fontFamily),
             "font-weight": getStyle().bold ? "bold" : "normal",
             "font-size": `${getStyle().fontSize}px`,
             "font-style": getStyle().italic ? "italic" : "normal",
@@ -3833,6 +3913,273 @@ createEffect(
 
         <span style={{ color: "#ccc" }}>|</span>
 
+<div style={{ position: "relative", display: "inline-block" }} onMouseDown={(e) => e.stopPropagation()}>
+  <button
+    type="button"
+    class="ss-tool-btn"
+    data-tip="フォント設定メニュー"
+    onClick={openFontMenu}
+    style={{
+      background: fontMenuOpen() ? "#d0e4ff" : "#f4f4f4",
+      "border-color": fontMenuOpen() ? "#84b6f4" : "#ccc",
+      gap: "4px",
+      padding: "0 8px",
+      "font-size": "12px",
+    }}
+  >
+    <span style={{ "font-weight": "bold" }}>Aa</span>
+    <span>フォント</span>
+    <span style={{ "font-size": "10px" }}>{fontMenuOpen() ? "▲" : "▼"}</span>
+  </button>
+
+  <Show when={fontMenuOpen()}>
+    <div
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") {
+          setFontMenuOpen(false);
+          gridContainerRef?.focus();
+        }
+      }}
+      style={{
+        position: "absolute",
+        top: "calc(100% + 4px)",
+        left: 0,
+        width: "280px",
+        background: "#ffffff",
+        border: "1px solid #999",
+        "border-radius": "4px",
+        "box-shadow": "0 6px 16px rgba(0, 0, 0, 0.2)",
+        padding: "10px 12px",
+        "z-index": 500,
+        display: "flex",
+        "flex-direction": "column",
+        gap: "8px",
+        "font-size": "12px",
+        color: "#222",
+      }}
+    >
+      <div style={{ display: "flex", "justify-content": "space-between", "align-items": "center", "font-weight": "bold" }}>
+        <span>フォント設定 ({selectionStats().rangeLabel})</span>
+        <button
+          type="button"
+          onClick={() => setFontMenuOpen(false)}
+          style={{ border: "none", background: "transparent", cursor: "pointer", "font-size": "13px" }}
+        >
+          ✕
+        </button>
+      </div>
+
+      {/* フォントファミリー */}
+      <label style={{ display: "flex", "flex-direction": "column", gap: "3px" }}>
+        <span style={{ color: "#555", "font-size": "11px" }}>フォントの種類</span>
+        <select
+          value={draftFont().fontFamily ?? "sans"}
+          onChange={(e) =>
+            setDraftFont((p) => ({
+              ...p,
+              fontFamily: e.currentTarget.value as FontFamilyType,
+            }))
+          }
+          style={{ height: "26px", "font-size": "12px" }}
+        >
+          <For each={FONT_FAMILIES}>
+            {(f) => <option value={f.value}>{f.label}</option>}
+          </For>
+        </select>
+      </label>
+
+      {/* フォントサイズ */}
+      <label style={{ display: "flex", "flex-direction": "column", gap: "3px" }}>
+        <span style={{ color: "#555", "font-size": "11px" }}>フォントサイズ (px)</span>
+        <select
+          value={draftFont().fontSize}
+          onChange={(e) =>
+            setDraftFont((p) => ({
+              ...p,
+              fontSize: Number(e.currentTarget.value),
+            }))
+          }
+          style={{ height: "26px", "font-size": "12px" }}
+        >
+          <For each={[10, 11, 12, 14, 16, 18, 20, 24, 28, 32]}>
+            {(size) => <option value={size}>{size}px</option>}
+          </For>
+        </select>
+      </label>
+
+      {/* スタイル装飾 */}
+      <div style={{ display: "flex", gap: "4px" }}>
+        <button
+          type="button"
+          onClick={() => setDraftFont((p) => ({ ...p, bold: !p.bold }))}
+          style={{
+            flex: 1,
+            height: "26px",
+            cursor: "pointer",
+            "font-weight": "bold",
+            background: draftFont().bold ? "#d0e4ff" : "#f4f4f4",
+            border: "1px solid #ccc",
+            "border-radius": "3px",
+          }}
+        >
+          B
+        </button>
+        <button
+          type="button"
+          onClick={() => setDraftFont((p) => ({ ...p, italic: !p.italic }))}
+          style={{
+            flex: 1,
+            height: "26px",
+            cursor: "pointer",
+            "font-style": "italic",
+            background: draftFont().italic ? "#d0e4ff" : "#f4f4f4",
+            border: "1px solid #ccc",
+            "border-radius": "3px",
+          }}
+        >
+          I
+        </button>
+        <button
+          type="button"
+          onClick={() => setDraftFont((p) => ({ ...p, underline: !p.underline }))}
+          style={{
+            flex: 1,
+            height: "26px",
+            cursor: "pointer",
+            "text-decoration": "underline",
+            background: draftFont().underline ? "#d0e4ff" : "#f4f4f4",
+            border: "1px solid #ccc",
+            "border-radius": "3px",
+          }}
+        >
+          U
+        </button>
+        <button
+          type="button"
+          onClick={() => setDraftFont((p) => ({ ...p, strike: !p.strike }))}
+          style={{
+            flex: 1,
+            height: "26px",
+            cursor: "pointer",
+            "text-decoration": "line-through",
+            background: draftFont().strike ? "#d0e4ff" : "#f4f4f4",
+            border: "1px solid #ccc",
+            "border-radius": "3px",
+          }}
+        >
+          S
+        </button>
+      </div>
+
+      {/* 文字色・背景色 */}
+      <div style={{ display: "flex", gap: "10px", "align-items": "center" }}>
+        <label style={{ display: "flex", "align-items": "center", gap: "4px", flex: 1 }}>
+          <span style={{ color: "#555", "font-size": "11px" }}>文字色</span>
+          <input
+            type="color"
+            value={draftFont().color}
+            onInput={(e) => {
+              const color = e.currentTarget.value;
+              setDraftFont((p) => ({ ...p, color }));
+            }}
+            style={{ width: "28px", height: "22px", padding: 0, border: "1px solid #ccc", cursor: "pointer" }}
+          />
+        </label>
+
+        <label style={{ display: "flex", "align-items": "center", gap: "4px", flex: 1 }}>
+          <span style={{ color: "#555", "font-size": "11px" }}>背景色</span>
+          <input
+            type="color"
+            value={draftFont().bg}
+            onInput={(e) => {
+              const bg = e.currentTarget.value;
+              setDraftFont((p) => ({ ...p, bg }));
+            }}
+            style={{ width: "28px", height: "22px", padding: 0, border: "1px solid #ccc", cursor: "pointer" }}
+          />
+        </label>
+      </div>
+
+      {/* プレビュー */}
+      <div
+        style={{
+          border: "1px solid #ddd",
+          "border-radius": "3px",
+          padding: "8px",
+          background: draftFont().bg,
+          color: draftFont().color,
+          "font-family": getFontFamilyCss(draftFont().fontFamily),
+          "font-size": `${Math.min(draftFont().fontSize, 24)}px`,
+          "font-weight": draftFont().bold ? "bold" : "normal",
+          "font-style": draftFont().italic ? "italic" : "normal",
+          "text-decoration":
+            [
+              draftFont().underline ? "underline" : "",
+              draftFont().strike ? "line-through" : "",
+            ]
+              .filter(Boolean)
+              .join(" ") || "none",
+          overflow: "hidden",
+          "white-space": "nowrap",
+          "text-overflow": "ellipsis",
+        }}
+      >
+        プレビュー 123 ABC あいう
+      </div>
+
+      {/* アクションボタン */}
+      <div style={{ display: "flex", "justify-content": "space-between", gap: "6px", "margin-top": "2px" }}>
+        <button
+          type="button"
+          onClick={resetDraftFont}
+          style={{
+            padding: "4px 8px",
+            fontSize: "11px",
+            background: "#f4f4f4",
+            border: "1px solid #ccc",
+            "border-radius": "3px",
+            cursor: "pointer",
+          }}
+        >
+          初期化
+        </button>
+        <div style={{ display: "flex", gap: "6px" }}>
+          <button
+            type="button"
+            onClick={() => setFontMenuOpen(false)}
+            style={{
+              padding: "4px 10px",
+              fontSize: "12px",
+              background: "#f4f4f4",
+              border: "1px solid #ccc",
+              "border-radius": "3px",
+              cursor: "pointer",
+            }}
+          >
+            キャンセル
+          </button>
+          <button
+            type="button"
+            onClick={applyDraftFont}
+            style={{
+              padding: "4px 12px",
+              fontSize: "12px",
+              fontWeight: "bold",
+              background: "#0066cc",
+              color: "#fff",
+              border: "1px solid #0055aa",
+              "border-radius": "3px",
+              cursor: "pointer",
+            }}
+          >
+            適用
+          </button>
+        </div>
+      </div>
+    </div>
+  </Show>
+</div>
         <select
           aria-label="フォントサイズ"
           value={currentStyle().fontSize}

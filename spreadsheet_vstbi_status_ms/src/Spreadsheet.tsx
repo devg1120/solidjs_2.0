@@ -1108,6 +1108,21 @@ export function Spreadsheet() {
     return hidden;
   });
 
+ const isCellHidden = (r: number, c: number, sheet: SheetModel) => {
+    for (const [startId, span] of Object.entries(sheet.merges[0]())) {
+      const start = fromCellId(startId);
+      if (
+        r >= start.row &&
+        r < start.row + span.rowspan &&
+        c >= start.col &&
+        c < start.col + span.colspan
+      ) {
+        return !(r === start.row && c === start.col);
+      }
+    }
+    return false;
+  };
+
   const getMergeOwner = (coord: Coord) => {
     for (const [startId, span] of Object.entries(merges())) {
       const start = fromCellId(startId);
@@ -3135,27 +3150,41 @@ export function Spreadsheet() {
       if (hTarget) hTarget.scrollLeft += dx;
     }
   };
-  const renderCell = (
+
+
+
+ const renderCell = (
     r: number,
     c: number,
     pane: "corner" | "top" | "left" | "body" = "body",
+    sheet: SheetModel,
   ) => {
     const id = toCellId({ row: r, col: c });
-    const getRaw = () => getRawCell(id)[0]();
-    const setRaw = (v: string) => getRawCell(id)[1](v);
-    const getStyle = () => getCellStyle(id)[0]();
-    const getComputed = () => getComputedCell(id)();
+    const getRaw = () => getRawCell(id, sheet)[0]();
+    const setRaw = (v: string) => getRawCell(id, sheet)[1](v);
+    const getStyle = () => getCellStyle(id, sheet)[0]();
+    const getComputed = () => getComputedCell(id, sheet)();
 
     const isSelected = () => Boolean(activeCellMap[id]);
     const isCellInRange = () => Boolean(rangeCellMap[id]);
     const isSearchMatch = () => Boolean(searchHighlightMap[id]);
+    const refColorIdx = () => refHighlightMap[id] ?? 0;
+
+    const REF_STYLES = [
+      null,
+      { border: "#e67e22", bg: "#fff4e6" },
+      { border: "#2e7d32", bg: "#e8f5e9" },
+      { border: "#8e24aa", bg: "#f3e5f5" },
+      { border: "#d81b60", bg: "#fce4ec" },
+      { border: "#0066cc", bg: "#e8f2ff" },
+    ];
 
     const isTopMostPane = () => {
-      if (splitX() > 0 || splitY() > 0) {
-        return pane === activePane();
+      if (sheet.splitX[0]() > 0 || sheet.splitY[0]() > 0) {
+        return pane === sheet.activePane[0]();
       }
-      const inFrozenRow = r < freezeRows();
-      const inFrozenCol = c < freezeCols();
+      const inFrozenRow = r < sheet.freezeRows[0]();
+      const inFrozenCol = c < sheet.freezeCols[0]();
       if (inFrozenRow && inFrozenCol) return pane === "corner";
       if (inFrozenRow) return pane === "top";
       if (inFrozenCol) return pane === "left";
@@ -3165,33 +3194,21 @@ export function Spreadsheet() {
     const isCellEditing = () =>
       isSelected() &&
       isEditing() &&
-      editingSheet().id === activeSheet().id &&
+      editingSheet().id === sheet.id &&
       !isFormulaBarEditing() &&
       isTopMostPane();
-
-    const refColorIdx = () => refHighlightMap[id] ?? 0;
-
-    const REF_STYLES = [
-      null,
-      { border: "#e67e22", bg: "#fff4e6" }, // 1: オレンジ
-      { border: "#2e7d32", bg: "#e8f5e9" }, // 2: 緑
-      { border: "#8e24aa", bg: "#f3e5f5" }, // 3: 紫
-      { border: "#d81b60", bg: "#fce4ec" }, // 4: ピンク
-      { border: "#0066cc", bg: "#e8f2ff" }, // 5: 青
-    ];
-
-    return (
-      <Show when={!hiddenCells().has(id)}>
+   return (
+      <Show when={!isCellHidden(r, c, sheet)}>
         <td
           ref={(el) => {
             if (pane === "body") cellRefs.set(id, el);
           }}
-          rowSpan={merges()[id]?.rowspan ?? 1}
-          colSpan={merges()[id]?.colspan ?? 1}
+          rowSpan={sheet.merges[0]()[id]?.rowspan ?? 1}
+          colSpan={sheet.merges[0]()[id]?.colspan ?? 1}
           onMouseDown={(e) => {
             if (e.button !== 0) return;
             const coord = { row: r, col: c };
-            setActivePane(pane);
+            sheet.activePane[1](pane);
 
             const originSheet = editingSheet();
             const originId = toCellId(originSheet.activeCoord[0]());
@@ -3201,7 +3218,7 @@ export function Spreadsheet() {
 
             if (
               isFormulaMode &&
-              !(originSheet.id === activeSheet().id && isSelected())
+              !(originSheet.id === sheet.id && isSelected())
             ) {
               e.preventDefault();
               setRefDragStart(coord);
@@ -3211,10 +3228,10 @@ export function Spreadsheet() {
 
             if (isEditing() && !isSelected()) finishEditing();
             if (e.shiftKey) {
-              setFocusCoord(coord);
+              sheet.focusCoord[1](coord);
             } else {
-              setActiveCoord(coord);
-              setFocusCoord(coord);
+              sheet.activeCoord[1](coord);
+              sheet.focusCoord[1](coord);
               setIsDragging(true);
             }
 
@@ -3229,11 +3246,11 @@ export function Spreadsheet() {
               applyFormulaRef(refStart, { row: r, col: c }, false);
               return;
             }
-            if (isDragging()) setFocusCoord({ row: r, col: c });
+            if (isDragging()) sheet.focusCoord[1]({ row: r, col: c });
           }}
           onDblClick={() => {
-            setActivePane(pane);
-            setActiveCoord({ row: r, col: c });
+            sheet.activePane[1](pane);
+            sheet.activeCoord[1]({ row: r, col: c });
             startEditing();
           }}
           onContextMenu={(e) => openCellContextMenu({ row: r, col: c }, e)}
@@ -3260,8 +3277,8 @@ export function Spreadsheet() {
                     : getStyle().bg,
 
             padding: "4px",
-            height: `${getRowHeight(r)}px`,
-            width: `${getColWidth(c)}px`,
+            height: `${sheet.rowHeights[r][0]()}px`,
+            width: `${sheet.colWidths[c][0]()}px`,
             "box-sizing": "border-box",
             overflow: "hidden",
             "text-align": getStyle().align,
@@ -3378,11 +3395,14 @@ export function Spreadsheet() {
       </Show>
     );
   };
+
+
   const renderVirtualTable = (
     rowRange: () => { start: number; end: number },
     colRange: () => { start: number; end: number },
     pane: "corner" | "top" | "left" | "body",
     observeResize = false,
+    sheet: SheetModel,
   ) => {
     const topSpacer = () => rowOffsets()[rowRange().start];
     const bottomSpacer = () =>
@@ -3414,7 +3434,7 @@ export function Spreadsheet() {
                 ref={(el) => {
                   if (observeResize) colObserver.observe(el);
                 }}
-                style={{ width: `${getColWidth(c)}px` }}
+                style={{ width: `${sheet.colWidths[c][0]}px` }}
               />
             )}
           </For>
@@ -3441,12 +3461,12 @@ export function Spreadsheet() {
                 ref={(el) => {
                   if (observeResize) rowObserver.observe(el);
                 }}
-                style={{ height: `${getRenderedRowHeight(r)}px` }}
+                style={{ height: `${sheet.renderedRowHeights[r][0]}px` }}
               >
                 <Show when={leftSpacer() > 0}>
                   <td />
                 </Show>
-                <For each={visibleCols()}>{(c) => renderCell(r, c, pane)}</For>
+                <For each={visibleCols()}>{(c) => renderCell(r, c, pane, sheet)}</For>
                 <Show when={rightSpacer() > 0}>
                   <td />
                 </Show>
@@ -4484,6 +4504,9 @@ export function Spreadsheet() {
           />
         </Show>
 
+<Show when={activeSheet()} keyed>
+   {(sheet) => (
+    <>
         {/* 1. 左上の固定コーナー */}
         <div
           style={{
@@ -4879,7 +4902,7 @@ export function Spreadsheet() {
               background: "#fff",
             }}
           >
-            {renderVirtualTable(visibleTopRows, visibleLeftCols, "corner")}
+            {renderVirtualTable(visibleTopRows, visibleLeftCols, "corner", false, sheet)}
           </div>
         </Show>
 
@@ -4906,7 +4929,7 @@ export function Spreadsheet() {
               background: "#fff",
             }}
           >
-            {renderVirtualTable(visibleTopRows, visibleBodyCols, "top")}
+            {renderVirtualTable(visibleTopRows, visibleBodyCols, "top", false, sheet)}
           </div>
         </Show>
 
@@ -4932,7 +4955,7 @@ export function Spreadsheet() {
               background: "#fff",
             }}
           >
-            {renderVirtualTable(visibleBodyRows, visibleLeftCols, "left")}
+            {renderVirtualTable(visibleBodyRows, visibleLeftCols, "left", false, sheet)}
           </div>
         </Show>
 
@@ -4956,10 +4979,12 @@ export function Spreadsheet() {
             outline: "none",
           }}
         >
-          {renderVirtualTable(visibleBodyRows, visibleBodyCols, "body", true)}
+          {renderVirtualTable(visibleBodyRows, visibleBodyCols, "body", true,sheet)}
         </div>
+         </>
+          )}
+        </Show>
       </div>
-
       {/* マルチシート切り替えタブバー */}
       <div
         style={{

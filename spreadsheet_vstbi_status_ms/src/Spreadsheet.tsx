@@ -6,7 +6,6 @@ import {
   For,
   Show,
   onCleanup,
-  getOwner,
   runWithOwner,
   untrack,
 } from "solid-js";
@@ -21,14 +20,14 @@ type BorderSide = {
 };
 
 type NumberFormatType =
-  | "general"   // 標準
-  | "number"    // 数値 (1,234)
-  | "decimal2"  // 小数 (1,234.50)
-  | "currency"  // 通貨 (¥1,234)
-  | "usd"       // ドル ($1,234.50)
-  | "percent"   // パーセント (12.3%)
-  | "date_ymd"  // 日付 (2026/12/07)
-  | "date_md";  // 日付 (12月7日)
+  | "general"
+  | "number"
+  | "decimal2"
+  | "currency"
+  | "usd"
+  | "percent"
+  | "date_ymd"
+  | "date_md";
 
 type CellStyle = {
   align: "left" | "center" | "right";
@@ -46,40 +45,37 @@ type CellStyle = {
 };
 
 type MergeSpan = { rowspan: number; colspan: number };
-/*
+
 type SheetSnapshot = {
   cells: Record<string, string>;
   styles: Record<string, CellStyle>;
   colWidths: number[];
   rowHeights: number[];
   merges?: Record<string, MergeSpan>;
-};
-*/
-type SheetSnapshot = {
-  cells: Record<string, string>;
-  styles: Record<string, CellStyle>;
-  colWidths: number[];
-  rowHeights: number[];
-  merges?: Record<string, MergeSpan>;
-  // ▼ 追加：JSON保存時にも枠固定・分割状態を保持
   freezeRows?: number;
   freezeCols?: number;
   splitX?: number;
   splitY?: number;
+  rows?: number;
+  cols?: number;
 };
 
 type WorkbookSnapshot = {
   version: 2;
   activeSheetName: string;
+  rows?: number;
+  cols?: number;
   sheets: {
     name: string;
     snapshot: SheetSnapshot;
   }[];
 };
-/*
+
 type SheetModel = {
   id: string;
   name: ReturnType<typeof createSignal<string>>;
+  rows: ReturnType<typeof createSignal<number>>;
+  cols: ReturnType<typeof createSignal<number>>;
   rawCells: Map<string, ReturnType<typeof createSignal<string>>>;
   computedCells: Map<string, () => string | number>;
   cellStyles: Map<string, ReturnType<typeof createSignal<CellStyle>>>;
@@ -92,32 +88,14 @@ type SheetModel = {
   focusCoord: ReturnType<typeof createSignal<Coord>>;
   undoStack: ReturnType<typeof createSignal<SheetSnapshot[]>>;
   redoStack: ReturnType<typeof createSignal<SheetSnapshot[]>>;
-};
-*/
-type SheetModel = {
-  id: string;
-  name: ReturnType<typeof createSignal<string>>;
-  rawCells: Map<string, ReturnType<typeof createSignal<string>>>;
-  computedCells: Map<string, () => string | number>;
-  cellStyles: Map<string, ReturnType<typeof createSignal<CellStyle>>>;
-  merges: ReturnType<typeof createSignal<Record<string, MergeSpan>>>;
-  colWidths: ReturnType<typeof createSignal<number>>[];
-  renderedColWidths: ReturnType<typeof createSignal<number>>[];
-  rowHeights: ReturnType<typeof createSignal<number>>[];
-  renderedRowHeights: ReturnType<typeof createSignal<number>>[];
-  activeCoord: ReturnType<typeof createSignal<Coord>>;
-  focusCoord: ReturnType<typeof createSignal<Coord>>;
-  undoStack: ReturnType<typeof createSignal<SheetSnapshot[]>>;
-  redoStack: ReturnType<typeof createSignal<SheetSnapshot[]>>;
-  // ▼ 追加：シート独立の枠固定・分割・スクロール位置
   freezeRows: ReturnType<typeof createSignal<number>>;
   freezeCols: ReturnType<typeof createSignal<number>>;
   splitX: ReturnType<typeof createSignal<number>>;
   splitY: ReturnType<typeof createSignal<number>>;
   activePane: ReturnType<typeof createSignal<"corner" | "top" | "left" | "body">>;
   scrollPos: ReturnType<typeof createSignal<{ top: number; left: number }>>;
-   topScrollTop: ReturnType<typeof createSignal<number>>;
-   leftScrollLeft: ReturnType<typeof createSignal<number>>;
+  topScrollTop: ReturnType<typeof createSignal<number>>;
+  leftScrollLeft: ReturnType<typeof createSignal<number>>;
 };
 
 const colToLetters = (col: number): string => {
@@ -160,6 +138,7 @@ const expandRange = (startId: string, endId: string): string[] => {
   }
   return ids;
 };
+
 const defaultStyle = (): CellStyle => ({
   align: "left",
   vAlign: "middle",
@@ -319,14 +298,18 @@ const ToolBtn = (props: {
 );
 
 export function Spreadsheet() {
-  const ROWS = 1000;
-  const COLS = 100;
+  const MIN_ROWS = 1;
+  const MAX_ROWS = 5000;
+  const MIN_COLS = 1;
+  const MAX_COLS = 702; // A 〜 ZZ まで対応
+  const INITIAL_ROWS = 1000;
+  const INITIAL_COLS = 100;
+
   const VIEWPORT_W = 650;
   const VIEWPORT_H = 360;
   const ROW_HEADER_W = 40;
   const COL_HEADER_H = 24;
 
-  // グリッドコンテナの参照
   let gridContainerRef!: HTMLDivElement;
   let colHeaderRef!: HTMLDivElement;
   let rowHeaderRef!: HTMLDivElement;
@@ -337,51 +320,37 @@ export function Spreadsheet() {
   let leftRowHeaderRef!: HTMLDivElement;
 
   const cellRefs = new Map<string, HTMLTableCellElement>();
-  const rootOwner = getOwner();
 
-  // 1. マルチシートの生成・管理（遅延初期化で10万セル×複数シートでも起動一瞬）
-  /*
-  const createSheetModel = (id: string, initialName: string): SheetModel => ({
+  const createSheetModel = (
+    id: string,
+    initialName: string,
+    rCount = INITIAL_ROWS,
+    cCount = INITIAL_COLS,
+  ): SheetModel => ({
     id,
     name: createSignal(initialName),
+    rows: createSignal(rCount),
+    cols: createSignal(cCount),
     rawCells: new Map(),
     computedCells: new Map(),
     cellStyles: new Map(),
     merges: createSignal<Record<string, MergeSpan>>({}),
-    colWidths: Array.from({ length: COLS }, () => createSignal(100)),
-    renderedColWidths: Array.from({ length: COLS }, () => createSignal(100)),
-    rowHeights: Array.from({ length: ROWS }, () => createSignal(27)),
-    renderedRowHeights: Array.from({ length: ROWS }, () => createSignal(27)),
+    colWidths: Array.from({ length: cCount }, () => createSignal(100)),
+    renderedColWidths: Array.from({ length: cCount }, () => createSignal(100)),
+    rowHeights: Array.from({ length: rCount }, () => createSignal(27)),
+    renderedRowHeights: Array.from({ length: rCount }, () => createSignal(27)),
     activeCoord: createSignal<Coord>({ row: 0, col: 0 }),
     focusCoord: createSignal<Coord>({ row: 0, col: 0 }),
     undoStack: createSignal<SheetSnapshot[]>([]),
     redoStack: createSignal<SheetSnapshot[]>([]),
-  });
-  */
-  const createSheetModel = (id: string, initialName: string): SheetModel => ({
-    id,
-    name: createSignal(initialName),
-    rawCells: new Map(),
-    computedCells: new Map(),
-    cellStyles: new Map(),
-    merges: createSignal<Record<string, MergeSpan>>({}),
-    colWidths: Array.from({ length: COLS }, () => createSignal(100)),
-    renderedColWidths: Array.from({ length: COLS }, () => createSignal(100)),
-    rowHeights: Array.from({ length: ROWS }, () => createSignal(27)),
-    renderedRowHeights: Array.from({ length: ROWS }, () => createSignal(27)),
-    activeCoord: createSignal<Coord>({ row: 0, col: 0 }),
-    focusCoord: createSignal<Coord>({ row: 0, col: 0 }),
-    undoStack: createSignal<SheetSnapshot[]>([]),
-    redoStack: createSignal<SheetSnapshot[]>([]),
-    // ▼ 追加
     freezeRows: createSignal(0),
     freezeCols: createSignal(0),
     splitX: createSignal(0),
     splitY: createSignal(0),
     activePane: createSignal<"corner" | "top" | "left" | "body">("body"),
     scrollPos: createSignal({ top: 0, left: 0 }),
-      topScrollTop: createSignal(0),
-      leftScrollLeft: createSignal(0),
+    topScrollTop: createSignal(0),
+    leftScrollLeft: createSignal(0),
   });
 
   const [sheets, setSheets] = createSignal<SheetModel[]>([
@@ -400,6 +369,128 @@ export function Spreadsheet() {
     () => sheets().find((s) => s.id === editingSheetId()) ?? activeSheet(),
   );
 
+  const rows = (sheet = activeSheet()) => sheet.rows[0]();
+  const setRows = (
+    v: number | ((prev: number) => number),
+    sheet = activeSheet(),
+  ) => sheet.rows[1](v as any);
+
+  const cols = (sheet = activeSheet()) => sheet.cols[0]();
+  const setCols = (
+    v: number | ((prev: number) => number),
+    sheet = activeSheet(),
+  ) => sheet.cols[1](v as any);
+
+  // UI入力欄用のドラフト Signal（初期値はトラッキングスコープ外で signals を読まないよう定数を使用）
+  const [rowInput, setRowInput] = createSignal(String(INITIAL_ROWS));
+  const [colInput, setColInput] = createSignal(String(INITIAL_COLS));
+
+  createEffect(
+    () => ({ r: rows(), c: cols() }),
+    ({ r, c }) => {
+      setRowInput(String(r));
+      setColInput(String(c));
+    },
+  );
+
+  const syncSheetDimensions = (
+    sheet: SheetModel,
+    nextRows: number,
+    nextCols: number,
+  ) => {
+    const curRowH = sheet.rowHeights;
+    const curRenRowH = sheet.renderedRowHeights;
+    if (curRowH.length < nextRows) {
+      for (let r = curRowH.length; r < nextRows; r++) {
+        curRowH.push(createSignal(27));
+        curRenRowH.push(createSignal(27));
+      }
+    } else if (curRowH.length > nextRows) {
+      curRowH.length = nextRows;
+      curRenRowH.length = nextRows;
+    }
+
+    const curColW = sheet.colWidths;
+    const curRenColW = sheet.renderedColWidths;
+    if (curColW.length < nextCols) {
+      for (let c = curColW.length; c < nextCols; c++) {
+        curColW.push(createSignal(100));
+        curRenColW.push(createSignal(100));
+      }
+    } else if (curColW.length > nextCols) {
+      curColW.length = nextCols;
+      curRenColW.length = nextCols;
+    }
+
+    for (const [id] of sheet.rawCells.keys()) {
+      const c = fromCellId(id);
+      if (c.row >= nextRows || c.col >= nextCols) {
+        sheet.rawCells.delete(id);
+        sheet.computedCells.delete(id);
+      }
+    }
+    for (const [id] of sheet.cellStyles.keys()) {
+      const c = fromCellId(id);
+      if (c.row >= nextRows || c.col >= nextCols) {
+        sheet.cellStyles.delete(id);
+      }
+    }
+
+    const currentMerges = sheet.merges[0]();
+    const nextMerges: Record<string, MergeSpan> = {};
+    for (const [startId, span] of Object.entries(currentMerges)) {
+      const start = fromCellId(startId);
+      if (
+        start.row < nextRows &&
+        start.col < nextCols &&
+        start.row + span.rowspan <= nextRows &&
+        start.col + span.colspan <= nextCols
+      ) {
+        nextMerges[startId] = span;
+      }
+    }
+    sheet.merges[1](nextMerges);
+
+    sheet.activeCoord[1]((prev) => ({
+      row: Math.min(prev.row, nextRows - 1),
+      col: Math.min(prev.col, nextCols - 1),
+    }));
+    sheet.focusCoord[1]((prev) => ({
+      row: Math.min(prev.row, nextRows - 1),
+      col: Math.min(prev.col, nextCols - 1),
+    }));
+    sheet.freezeRows[1]((prev) => Math.min(prev, Math.max(0, nextRows - 1)));
+    sheet.freezeCols[1]((prev) => Math.min(prev, Math.max(0, nextCols - 1)));
+  };
+
+  const applyGridSize = (rawRows: number, rawCols: number) => {
+    const targetSheet = activeSheet();
+    const nextRows = Math.max(
+      MIN_ROWS,
+      Math.min(MAX_ROWS, Math.trunc(rawRows) || MIN_ROWS),
+    );
+    const nextCols = Math.max(
+      MIN_COLS,
+      Math.min(MAX_COLS, Math.trunc(rawCols) || MIN_COLS),
+    );
+    if (nextRows === rows(targetSheet) && nextCols === cols(targetSheet)) return;
+
+    pushHistory();
+    syncSheetDimensions(targetSheet, nextRows, nextCols);
+    setRows(nextRows, targetSheet);
+    setCols(nextCols, targetSheet);
+
+    if (searchOpen()) setSearchVersion((v) => v + 1);
+    queueMicrotask(() => {
+      syncScroll("body");
+      gridContainerRef?.focus();
+    });
+  };
+
+  const commitGridSizeInput = () => {
+    applyGridSize(Number(rowInput()), Number(colInput()));
+  };
+
   const findSheetByName = (name: string): SheetModel | undefined => {
     const clean = name.replace(/^'|'$/g, "").trim();
     return sheets().find((s) => s.name[0]() === clean);
@@ -410,7 +501,6 @@ export function Spreadsheet() {
       ? `${sheetName}!`
       : `'${sheetName}'!`;
 
-  // シート指定対応版のデータアクセサ
   const getRawCell = (id: string, sheet = activeSheet()) => {
     let sig = sheet.rawCells.get(id);
     if (!sig) {
@@ -444,7 +534,6 @@ export function Spreadsheet() {
 
   const SHEET_REF_PREFIX_SRC = `(?:'[^']+'|[A-Za-z0-9_ぁ-んァ-ヶ一-龠]+)!`;
 
-  // 数式内の参照グループ一覧を抽出（グループごとに色分け）
   const extractRefGroups = (expr: string): string[][] => {
     if (!expr.startsWith("=")) return [];
     const groups: string[][] = [];
@@ -488,7 +577,6 @@ export function Spreadsheet() {
     return groups;
   };
 
-  // 循環参照の事前検知（シート間参照の循環にも対応）
   const hasCycle = (startId: string, startSheet: SheetModel): boolean => {
     const visited = new Set<string>();
     const stack: { sheet: SheetModel; id: string }[] = [
@@ -599,7 +687,7 @@ export function Spreadsheet() {
   ): (() => string | number) => {
     let memo = sheet.computedCells.get(id);
     if (!memo) {
-      memo = runWithOwner(rootOwner, () =>
+      memo = runWithOwner(null, () =>
         createMemo(() => evaluateFormula(id, getRawCell(id, sheet)[0](), sheet)),
       )!;
       sheet.computedCells.set(id, memo);
@@ -707,7 +795,6 @@ export function Spreadsheet() {
               return typeof fb === "number" ? String(fb) : `"${fb ?? ""}"`;
             }
           }
-
 
           if (fn === "VLOOKUP") {
             const key = evalExprArg(args[0] ?? "");
@@ -907,7 +994,6 @@ export function Spreadsheet() {
     }
   };
 
-  // 2. 選択座標と編集状態の管理（アクティブシートへ委譲）
   const activeCoord = () => activeSheet().activeCoord[0]();
   const setActiveCoord = (v: Coord | ((prev: Coord) => Coord)) =>
     activeSheet().activeCoord[1](v as any);
@@ -921,15 +1007,14 @@ export function Spreadsheet() {
     null,
   );
 
-
   const selectEntireCol = (c: number, extend = false) => {
     if (isEditing()) finishEditing();
     if (extend) {
       setActiveCoord((prev) => ({ row: 0, col: prev.col }));
-      setFocusCoord({ row: ROWS - 1, col: c });
+      setFocusCoord({ row: rows() - 1, col: c });
     } else {
       setActiveCoord({ row: 0, col: c });
-      setFocusCoord({ row: ROWS - 1, col: c });
+      setFocusCoord({ row: rows() - 1, col: c });
     }
     gridContainerRef.focus();
   };
@@ -938,10 +1023,10 @@ export function Spreadsheet() {
     if (isEditing()) finishEditing();
     if (extend) {
       setActiveCoord((prev) => ({ row: prev.row, col: 0 }));
-      setFocusCoord({ row: r, col: COLS - 1 });
+      setFocusCoord({ row: r, col: cols() - 1 });
     } else {
       setActiveCoord({ row: r, col: 0 });
-      setFocusCoord({ row: r, col: COLS - 1 });
+      setFocusCoord({ row: r, col: cols() - 1 });
     }
     gridContainerRef.focus();
   };
@@ -981,7 +1066,6 @@ export function Spreadsheet() {
     };
   });
 
-  // 選択範囲のリアルタイム集計（複数セル選択時のみ集計）
   const selectionStats = createMemo(() => {
     const { minRow, maxRow, minCol, maxCol } = selectionBounds();
     const sheet = activeSheet();
@@ -1045,13 +1129,11 @@ export function Spreadsheet() {
     };
   });
 
-  // Solid 2.0 createProjection によるピンポイント選択状態更新
   const activeCellMap = createProjection<Record<string, boolean>>((draft) => {
     for (const key of Object.keys(draft)) draft[key] = false;
     draft[toCellId(activeCoord())] = true;
   });
 
-  // 編集中数式の参照セルに色番号 (1〜5) を割り当てるプロジェクション
   const refHighlightMap = createProjection<Record<string, number>>((draft) => {
     for (const key of Object.keys(draft)) draft[key] = 0;
 
@@ -1108,7 +1190,7 @@ export function Spreadsheet() {
     return hidden;
   });
 
- const isCellHidden = (r: number, c: number, sheet: SheetModel) => {
+  const isCellHidden = (r: number, c: number, sheet: SheetModel) => {
     for (const [startId, span] of Object.entries(sheet.merges[0]())) {
       const start = fromCellId(startId);
       if (
@@ -1153,8 +1235,8 @@ export function Spreadsheet() {
     }
 
     let next: Coord = {
-      row: Math.max(0, Math.min(ROWS - 1, targetRow)),
-      col: Math.max(0, Math.min(COLS - 1, targetCol)),
+      row: Math.max(0, Math.min(rows() - 1, targetRow)),
+      col: Math.max(0, Math.min(cols() - 1, targetCol)),
     };
 
     const nextOwner = getMergeOwner(next);
@@ -1181,24 +1263,25 @@ export function Spreadsheet() {
 
   const activeId = () => toCellId(activeCoord());
 
-
-  // 2.5 列幅・行高と仮想スクロール用累積オフセット計算（アクティブシート委譲）
-  const getColWidth = (c: number) => activeSheet().colWidths[c][0]();
-  const setColWidth = (c: number, w: number) => activeSheet().colWidths[c][1](w);
+  const getColWidth = (c: number) => activeSheet().colWidths[c]?.[0]() ?? 100;
+  const setColWidth = (c: number, w: number) =>
+    activeSheet().colWidths[c]?.[1](w);
   const getRenderedColWidth = (c: number) =>
-    activeSheet().renderedColWidths[c][0]();
+    activeSheet().renderedColWidths[c]?.[0]() ?? 100;
   const setRenderedColWidth = (c: number, w: number) =>
-    activeSheet().renderedColWidths[c][1](w);
+    activeSheet().renderedColWidths[c]?.[1](w);
 
-  const getRowHeight = (r: number) => activeSheet().rowHeights[r][0]();
+  const getRowHeight = (r: number) => activeSheet().rowHeights[r]?.[0]() ?? 27;
   const setRowHeight = (r: number, h: number) =>
-    activeSheet().rowHeights[r][1](h);
+    activeSheet().rowHeights[r]?.[1](h);
   const getRenderedRowHeight = (r: number) =>
-    activeSheet().renderedRowHeights[r][0]();
+    activeSheet().renderedRowHeights[r]?.[0]() ?? 27;
   const setRenderedRowHeight = (r: number, h: number) =>
-    activeSheet().renderedRowHeights[r][1](h);
+    activeSheet().renderedRowHeights[r]?.[1](h);
 
+  let isResizingAxis = false;
   const colObserver = new ResizeObserver((entries) => {
+    if (isResizingAxis) return;
     const sheet = activeSheet();
     for (const entry of entries) {
       const idx = Number((entry.target as HTMLElement).dataset.colIdx);
@@ -1215,6 +1298,7 @@ export function Spreadsheet() {
   });
 
   const rowObserver = new ResizeObserver((entries) => {
+    if (isResizingAxis) return;
     const sheet = activeSheet();
     for (const entry of entries) {
       const idx = Number((entry.target as HTMLElement).dataset.rowIdx);
@@ -1237,21 +1321,22 @@ export function Spreadsheet() {
     rowObserver.disconnect();
   });
 
-  // 累積座標配列（Prefix Sum）
   const rowOffsets = createMemo(() => {
     const sheet = activeSheet();
-    const arr = new Float64Array(ROWS + 1);
-    for (let r = 0; r < ROWS; r++) {
-      arr[r + 1] = arr[r] + sheet.renderedRowHeights[r][0]();
+    const rCount = rows(sheet);
+    const arr = new Float64Array(rCount + 1);
+    for (let r = 0; r < rCount; r++) {
+      arr[r + 1] = arr[r] + (sheet.renderedRowHeights[r]?.[0]() ?? 27);
     }
     return arr;
   });
 
   const colOffsets = createMemo(() => {
     const sheet = activeSheet();
-    const arr = new Float64Array(COLS + 1);
-    for (let c = 0; c < COLS; c++) {
-      arr[c + 1] = arr[c] + sheet.renderedColWidths[c][0]();
+    const cCount = cols(sheet);
+    const arr = new Float64Array(cCount + 1);
+    for (let c = 0; c < cCount; c++) {
+      arr[c + 1] = arr[c] + (sheet.renderedColWidths[c]?.[0]() ?? 100);
     }
     return arr;
   });
@@ -1336,25 +1421,10 @@ export function Spreadsheet() {
     viewportObserver.disconnect();
   });
 
-
-
-  // スクロール位置のSignal
   const [bodyScroll, setBodyScroll] = createSignal({ top: 0, left: 0 });
   const [topPaneScrollTop, setTopPaneScrollTop] = createSignal(0);
   const [leftPaneScrollLeft, setLeftPaneScrollLeft] = createSignal(0);
 
-  // ウィンドウ枠固定・4分割状態
- /*
-  const [freezeRows, setFreezeRows] = createSignal(0);
-  const [freezeCols, setFreezeCols] = createSignal(0);
-  const [splitX, setSplitX] = createSignal(0);
-  const [splitY, setSplitY] = createSignal(0);
-  const [activePane, setActivePane] = createSignal<
-    "corner" | "top" | "left" | "body"
-  >("body");
-*/
-
-  // ウィンドウ枠固定・4分割状態（アクティブシートへ委譲しシートごとに独立維持）
   const freezeRows = () => activeSheet().freezeRows[0]();
   const setFreezeRows = (v: number | ((p: number) => number)) =>
     activeSheet().freezeRows[1](v as any);
@@ -1383,7 +1453,6 @@ export function Spreadsheet() {
         ) => "corner" | "top" | "left" | "body"),
   ) => activeSheet().activePane[1](v as any);
 
-
   const saveCurrentScroll = () => {
     if (!gridContainerRef) return;
     activeSheet().scrollPos[1]({
@@ -1398,30 +1467,39 @@ export function Spreadsheet() {
     );
   };
 
-
-
   const freezeHeight = createMemo(() => rowOffsets()[freezeRows()]);
   const freezeWidth = createMemo(() => colOffsets()[freezeCols()]);
 
   const activeTopHeight = () => (splitY() > 0 ? splitY() : freezeHeight());
   const activeLeftWidth = () => (splitX() > 0 ? splitX() : freezeWidth());
 
-  // 各ペインの可視範囲（2D仮想スクロール）
   const visibleBodyRows = createMemo(() =>
-    getVisibleRange(rowOffsets(), bodyScroll().top, viewportSize().h, ROWS, 10),
+    getVisibleRange(
+      rowOffsets(),
+      bodyScroll().top,
+      viewportSize().h,
+      rows(),
+      10,
+    ),
   );
   const visibleBodyCols = createMemo(() =>
-    getVisibleRange(colOffsets(), bodyScroll().left, viewportSize().w, COLS, 3),
+    getVisibleRange(
+      colOffsets(),
+      bodyScroll().left,
+      viewportSize().w,
+      cols(),
+      3,
+    ),
   );
 
   const visibleTopRows = createMemo(() =>
     splitY() > 0
-      ? getVisibleRange(rowOffsets(), topPaneScrollTop(), splitY(), ROWS, 5)
+      ? getVisibleRange(rowOffsets(), topPaneScrollTop(), splitY(), rows(), 5)
       : { start: 0, end: freezeRows() - 1 },
   );
   const visibleLeftCols = createMemo(() =>
     splitX() > 0
-      ? getVisibleRange(colOffsets(), leftPaneScrollLeft(), splitX(), COLS, 3)
+      ? getVisibleRange(colOffsets(), leftPaneScrollLeft(), splitX(), cols(), 3)
       : { start: 0, end: freezeCols() - 1 },
   );
 
@@ -1458,17 +1536,15 @@ export function Spreadsheet() {
     }
   });
 
-
   let isSwitchingSheet = false;
 
-  // シート切り替え時にそのシート固有のスクロール位置と分割ペイン位置を復元
   createEffect(
     () => activeSheet(),
     (sheet) => {
       isSwitchingSheet = true;
       const saved = untrack(() => sheet.scrollPos[0]());
       const savedTopY = untrack(() => sheet.topScrollTop[0]());
-      const savedLeftX = untrack(() => sheet.leftScrollLeft[0]()); // ◀ 追加
+      const savedLeftX = untrack(() => sheet.leftScrollLeft[0]());
       const hasSplitX = untrack(() => sheet.splitX[0]() > 0);
       const hasSplitY = untrack(() => sheet.splitY[0]() > 0);
 
@@ -1493,16 +1569,16 @@ export function Spreadsheet() {
           }
 
           if (hasSplitX) {
-            setLeftPaneScrollLeft(savedLeftX); // ◀ saved.left から savedLeftX に変更
+            setLeftPaneScrollLeft(savedLeftX);
             if (leftFreezeRef) {
-              leftFreezeRef.scrollLeft = savedLeftX; // ◀ savedLeftX に変更
+              leftFreezeRef.scrollLeft = savedLeftX;
               leftFreezeRef.scrollTop = saved.top;
             }
             if (cornerSplitRef) {
-              cornerSplitRef.scrollLeft = savedLeftX; // ◀ savedLeftX に変更
+              cornerSplitRef.scrollLeft = savedLeftX;
             }
             if (topColHeaderRef) {
-              topColHeaderRef.scrollLeft = savedLeftX; // ◀ savedLeftX に変更
+              topColHeaderRef.scrollLeft = savedLeftX;
             }
           }
         }
@@ -1510,8 +1586,7 @@ export function Spreadsheet() {
       });
     },
   );
-
-  // キーボード移動時に画面外のセルへ自動スクロール追従
+/*
   createEffect(
     () => {
       const { row, col } = activeCoord();
@@ -1544,13 +1619,46 @@ export function Spreadsheet() {
       }
     },
   );
+*/
 
+createEffect(
+    () => activeCoord(),
+    ({ row, col }) => {
+      if (!gridContainerRef || isSwitchingSheet) return;
+      const { top, bottom, left, right, fH, fW } = untrack(() => {
+        const rOff = rowOffsets();
+        const cOff = colOffsets();
+        return {
+          top: rOff[row],
+          bottom: rOff[row + 1],
+          left: cOff[col],
+          right: cOff[col + 1],
+          fH: freezeHeight(),
+          fW: freezeWidth(),
+        };
+      });
 
+      const { scrollTop, scrollLeft, clientHeight, clientWidth } =
+        gridContainerRef;
 
+      if (top < scrollTop + fH) {
+        gridContainerRef.scrollTop = Math.max(0, top - fH);
+      } else if (bottom > scrollTop + clientHeight) {
+        gridContainerRef.scrollTop = bottom - clientHeight;
+      }
+
+      if (left < scrollLeft + fW) {
+        gridContainerRef.scrollLeft = Math.max(0, left - fW);
+      } else if (right > scrollLeft + clientWidth) {
+        gridContainerRef.scrollLeft = right - clientWidth;
+      }
+    },
+  );
 
   const startColResize = (colIdx: number, e: MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    isResizingAxis = true;
     pushHistory();
     const startX = e.clientX;
     const startWidth = getColWidth(colIdx);
@@ -1562,6 +1670,7 @@ export function Spreadsheet() {
     };
 
     const onMouseUp = () => {
+      isResizingAxis = false;
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("mouseup", onMouseUp);
     };
@@ -1573,6 +1682,7 @@ export function Spreadsheet() {
   const startRowResize = (rowIdx: number, e: MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    isResizingAxis = true;
     pushHistory();
     const startY = e.clientY;
     const startHeight = getRowHeight(rowIdx);
@@ -1595,7 +1705,6 @@ export function Spreadsheet() {
     window.addEventListener("mouseup", onMouseUp);
   };
 
-  // 書式取得・更新
   const currentStyle = () => getCellStyle(activeId())[0]();
 
   const updateActiveStyle = (patch: Partial<CellStyle>, focusGrid = true) => {
@@ -1615,7 +1724,6 @@ export function Spreadsheet() {
     }
   };
 
-  // 罫線設定 State
   const [borderStyle, setBorderStyle] = createSignal<
     "solid" | "dashed" | "dotted" | "double"
   >("solid");
@@ -1666,8 +1774,7 @@ export function Spreadsheet() {
     gridContainerRef.focus();
   };
 
-
- const takeSheetSnapshot = (sheet = activeSheet()): SheetSnapshot => {
+  const takeSheetSnapshot = (sheet = activeSheet()): SheetSnapshot => {
     const cells: Record<string, string> = {};
     const styles: Record<string, CellStyle> = {};
     for (const [id, [getRaw]] of sheet.rawCells.entries()) {
@@ -1687,14 +1794,21 @@ export function Spreadsheet() {
       freezeCols: sheet.freezeCols[0](),
       splitX: sheet.splitX[0](),
       splitY: sheet.splitY[0](),
+      rows: rows(sheet),
+      cols: cols(sheet),
     };
   };
-
 
   const applySheetSnapshot = (
     snap: SheetSnapshot,
     sheet = activeSheet(),
   ) => {
+    const nextRows = snap.rows ?? rows(sheet);
+    const nextCols = snap.cols ?? cols(sheet);
+    syncSheetDimensions(sheet, nextRows, nextCols);
+    setRows(nextRows, sheet);
+    setCols(nextCols, sheet);
+
     for (const [id, [, setRaw]] of sheet.rawCells.entries()) {
       setRaw(snap.cells?.[id] ?? "");
     }
@@ -1714,12 +1828,12 @@ export function Spreadsheet() {
     }
 
     snap.colWidths?.forEach((w, i) => {
-      sheet.colWidths[i]?.[1](w);
-      sheet.renderedColWidths[i]?.[1](w);
+      if (sheet.colWidths[i]) sheet.colWidths[i][1](w);
+      if (sheet.renderedColWidths[i]) sheet.renderedColWidths[i][1](w);
     });
     snap.rowHeights?.forEach((h, i) => {
-      sheet.rowHeights[i]?.[1](h);
-      sheet.renderedRowHeights[i]?.[1](h);
+      if (sheet.rowHeights[i]) sheet.rowHeights[i][1](h);
+      if (sheet.renderedRowHeights[i]) sheet.renderedRowHeights[i][1](h);
     });
     sheet.merges[1](snap.merges ? structuredClone(snap.merges) : {});
     sheet.freezeRows[1](snap.freezeRows ?? 0);
@@ -1729,11 +1843,13 @@ export function Spreadsheet() {
     sheet.activePane[1]("body");
   };
 
-  // JSONエクスポート（全シートをWorkbookSnapshot v2形式で保存）
   const exportJson = () => {
+    const curSheet = activeSheet();
     const data: WorkbookSnapshot = {
       version: 2,
-      activeSheetName: activeSheet().name[0](),
+      activeSheetName: curSheet.name[0](),
+      rows: rows(curSheet),
+      cols: cols(curSheet),
       sheets: sheets().map((s) => ({
         name: s.name[0](),
         snapshot: takeSheetSnapshot(s),
@@ -1751,9 +1867,6 @@ export function Spreadsheet() {
     URL.revokeObjectURL(url);
   };
 
-
-
-  // JSONインポート（v2マルチシート形式・v1単一シート形式の両対応）
   const importJson = (e: Event) => {
     const file = (e.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
@@ -1770,21 +1883,22 @@ export function Spreadsheet() {
           rawParsed.sheets.length > 0
         ) {
           const wb = rawParsed as WorkbookSnapshot;
+
           const loadedSheets = wb.sheets.map((item, idx) => {
+            const targetRows =
+              item.snapshot?.rows ?? wb.rows ?? INITIAL_ROWS;
+            const targetCols =
+              item.snapshot?.cols ?? wb.cols ?? INITIAL_COLS;
             const m = createSheetModel(
               `sheet-${Date.now()}-${idx}`,
               item.name || `Sheet${idx + 1}`,
+              targetRows,
+              targetCols,
             );
             applySheetSnapshot(item.snapshot, m);
             return m;
           });
-/*
-          setSheets(loadedSheets);
-          const foundActive = loadedSheets.find(
-            (s) => s.name[0]() === wb.activeSheetName,
-          );
-          setActiveSheetId((foundActive ?? loadedSheets[0]).id);
-*/
+
           setSheets(loadedSheets);
           const foundActive = loadedSheets.find(
             (s) => s.name[0]() === wb.activeSheetName,
@@ -1794,10 +1908,7 @@ export function Spreadsheet() {
           if (nextActive.splitX[0]() > 0 || nextActive.splitY[0]() > 0) {
             syncSplitPaneScroll();
           }
-
-
         } else {
-          // 旧単一シート形式への後方互換
           applySheetSnapshot(rawParsed as SheetSnapshot, activeSheet());
         }
       } catch {
@@ -1808,7 +1919,6 @@ export function Spreadsheet() {
     (e.currentTarget as HTMLInputElement).value = "";
   };
 
-  // CSV エクスポート（Excel文字化け防止のため UTF-8 BOM 付き・アクティブシート出力）
   const exportCsv = () => {
     const sheet = activeSheet();
     let maxRow = -1;
@@ -1823,7 +1933,7 @@ export function Spreadsheet() {
 
     const lines: string[] = [];
     for (let r = 0; r <= maxRow; r++) {
-      const cols: string[] = [];
+      const colsArr: string[] = [];
       for (let c = 0; c <= maxCol; c++) {
         const str = String(
           getComputedCell(toCellId({ row: r, col: c }), sheet)() ?? "",
@@ -1831,9 +1941,9 @@ export function Spreadsheet() {
         const escaped = /[",\r\n]/.test(str)
           ? `"${str.replace(/"/g, '""')}"`
           : str;
-        cols.push(escaped);
+        colsArr.push(escaped);
       }
-      lines.push(cols.join(","));
+      lines.push(colsArr.join(","));
     }
 
     const blob = new Blob(["\uFEFF" + lines.join("\r\n")], {
@@ -1849,7 +1959,7 @@ export function Spreadsheet() {
 
   const parseCsvText = (text: string): string[][] => {
     const clean = text.replace(/^\uFEFF/, "");
-    const rows: string[][] = [];
+    const rowsArr: string[][] = [];
     let row: string[] = [];
     let field = "";
     let inQuotes = false;
@@ -1873,13 +1983,13 @@ export function Spreadsheet() {
           field = "";
         } else if (ch === "\r" && clean[i + 1] === "\n") {
           row.push(field);
-          rows.push(row);
+          rowsArr.push(row);
           row = [];
           field = "";
           i++;
         } else if (ch === "\n" || ch === "\r") {
           row.push(field);
-          rows.push(row);
+          rowsArr.push(row);
           row = [];
           field = "";
         } else {
@@ -1889,12 +1999,11 @@ export function Spreadsheet() {
     }
     if (field !== "" || row.length > 0) {
       row.push(field);
-      rows.push(row);
+      rowsArr.push(row);
     }
-    return rows;
+    return rowsArr;
   };
 
-  // CSV インポート（UTF-8 / Shift-JIS 自動判別・選択セル起点）
   const importCsv = (e: Event) => {
     const file = (e.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
@@ -1910,17 +2019,17 @@ export function Spreadsheet() {
       }
 
       pushHistory();
-      const rows = parseCsvText(text);
+      const csvRows = parseCsvText(text);
       const start = activeCoord();
 
-      for (let r = 0; r < rows.length; r++) {
+      for (let r = 0; r < csvRows.length; r++) {
         const targetRow = start.row + r;
-        if (targetRow >= ROWS) break;
-        for (let c = 0; c < rows[r].length; c++) {
+        if (targetRow >= rows()) break;
+        for (let c = 0; c < csvRows[r].length; c++) {
           const targetCol = start.col + c;
-          if (targetCol >= COLS) break;
+          if (targetCol >= cols()) break;
           getRawCell(toCellId({ row: targetRow, col: targetCol }))[1](
-            rows[r][c],
+            csvRows[r][c],
           );
         }
       }
@@ -1931,7 +2040,6 @@ export function Spreadsheet() {
     (e.currentTarget as HTMLInputElement).value = "";
   };
 
-  // Undo / Redo 履歴管理（シート別スタック）
   const undoStack = () => activeSheet().undoStack[0]();
   const setUndoStack = (
     v: SheetSnapshot[] | ((p: SheetSnapshot[]) => SheetSnapshot[]),
@@ -1970,9 +2078,6 @@ export function Spreadsheet() {
     applySheetSnapshot(next);
   };
 
-
-
-  // 検索・置換 State
   const [searchOpen, setSearchOpen] = createSignal(false);
   const [searchQuery, setSearchQuery] = createSignal("");
   const [replaceText, setReplaceText] = createSignal("");
@@ -1984,7 +2089,6 @@ export function Spreadsheet() {
 
   const [searchVersion, setSearchVersion] = createSignal(0);
 
-  // 1. 検索判定（現在アクティブなシートを対象に検索）
   const searchMatches = createMemo(() => {
     const q = searchQuery();
     const isCase = matchCase();
@@ -2029,7 +2133,6 @@ export function Spreadsheet() {
     },
   );
 
-  // 2. 検索ダイアログ操作・セルジャンプ・置換関数
   const openSearch = () => {
     setSearchOpen(true);
     setMatchIndex(0);
@@ -2098,7 +2201,6 @@ export function Spreadsheet() {
     setSearchVersion((v) => v + 1);
   };
 
-  // GOTOジャンプ State & 関数
   const [gotoOpen, setGotoOpen] = createSignal(false);
   const [gotoTarget, setGotoTarget] = createSignal("");
   const [gotoError, setGotoError] = createSignal("");
@@ -2120,8 +2222,8 @@ export function Spreadsheet() {
     if (!raw) return;
 
     const clampCoord = (r: number, c: number): Coord => ({
-      row: Math.max(0, Math.min(ROWS - 1, r)),
-      col: Math.max(0, Math.min(COLS - 1, c)),
+      row: Math.max(0, Math.min(rows() - 1, r)),
+      col: Math.max(0, Math.min(cols() - 1, c)),
     });
 
     const rangeMatch = raw.match(
@@ -2132,8 +2234,8 @@ export function Spreadsheet() {
       const r1 = Number(rangeMatch[2]) - 1;
       const c2 = lettersToCol(rangeMatch[3]);
       const r2 = Number(rangeMatch[4]) - 1;
-      if (c1 >= COLS || c2 >= COLS || r1 >= ROWS || r2 >= ROWS) {
-        setGotoError(`範囲外です (A1 〜 ${colToLetters(COLS - 1)}${ROWS})`);
+      if (c1 >= cols() || c2 >= cols() || r1 >= rows() || r2 >= rows()) {
+        setGotoError(`範囲外です (A1 〜 ${colToLetters(cols() - 1)}${rows()})`);
         return;
       }
       setActiveCoord(clampCoord(r1, c1));
@@ -2147,8 +2249,8 @@ export function Spreadsheet() {
     if (cellMatch) {
       const c = lettersToCol(cellMatch[1]);
       const r = Number(cellMatch[2]) - 1;
-      if (c >= COLS || r >= ROWS) {
-        setGotoError(`範囲外です (A1 〜 ${colToLetters(COLS - 1)}${ROWS})`);
+      if (c >= cols() || r >= rows()) {
+        setGotoError(`範囲外です (A1 〜 ${colToLetters(cols() - 1)}${rows()})`);
         return;
       }
       const next = clampCoord(r, c);
@@ -2161,8 +2263,8 @@ export function Spreadsheet() {
 
     if (/^[1-9][0-9]*$/.test(raw)) {
       const r = Number(raw) - 1;
-      if (r >= ROWS) {
-        setGotoError(`行番号は 1 〜 ${ROWS} で指定してください`);
+      if (r >= rows()) {
+        setGotoError(`行番号は 1 〜 ${rows()} で指定してください`);
         return;
       }
       const next = clampCoord(r, activeCoord().col);
@@ -2176,10 +2278,6 @@ export function Spreadsheet() {
     setGotoError("例: B10, A1:D20, 500 の形式で入力してください");
   };
 
-
-
-
-  // 行・列の挿入/削除に伴う数式内参照の自動調整（別シート参照は対象外にして保護）
   const adjustFormulaForShift = (
     expr: string,
     axis: "row" | "col",
@@ -2198,7 +2296,6 @@ export function Spreadsheet() {
       (match, sheetPrefix, c1, col1, r1, row1, c2, col2, r2, row2) => {
         if (match.startsWith('"') || sheetPrefix) return match;
 
-        // 1. 範囲参照 (例: C9:F9) の場合
         if (col2 !== undefined) {
           const s = fromCellId(`${col1}${row1}`);
           const e = fromCellId(`${col2}${row2}`);
@@ -2226,24 +2323,23 @@ export function Spreadsheet() {
               if (maxC >= atIndex) maxC--;
             }
           }
-          if (maxR >= ROWS || maxC >= COLS) return "#REF!";
+          if (maxR >= rows() || maxC >= cols()) return "#REF!";
           return `${c1}${colToLetters(minC)}${r1}${minR + 1}:${c2}${colToLetters(maxC)}${r2}${maxR + 1}`;
         }
 
-        // 2. 単一セル参照 (例: B5) の場合
         const coord = fromCellId(`${col1}${row1}`);
         if (axis === "row") {
           if (delta < 0 && coord.row === atIndex) return "#REF!";
           if (coord.row >= atIndex) {
             const nextRow = coord.row + delta;
-            if (nextRow < 0 || nextRow >= ROWS) return "#REF!";
+            if (nextRow < 0 || nextRow >= rows()) return "#REF!";
             return `${c1}${col1}${r1}${nextRow + 1}`;
           }
         } else {
           if (delta < 0 && coord.col === atIndex) return "#REF!";
           if (coord.col >= atIndex) {
             const nextCol = coord.col + delta;
-            if (nextCol < 0 || nextCol >= COLS) return "#REF!";
+            if (nextCol < 0 || nextCol >= cols()) return "#REF!";
             return `${c1}${colToLetters(nextCol)}${r1}${row1}`;
           }
         }
@@ -2252,7 +2348,6 @@ export function Spreadsheet() {
     );
   };
 
-  // 行・列の挿入(delta=+1) / 削除(delta=-1) 共通処理
   const shiftSheetAxis = (
     axis: "row" | "col",
     atIndex: number,
@@ -2280,7 +2375,7 @@ export function Spreadsheet() {
       const pos = axis === "row" ? item.coord.row : item.coord.col;
       if (delta < 0 && pos === atIndex) continue;
       const nextPos = pos >= atIndex ? pos + delta : pos;
-      if (nextPos < 0 || nextPos >= (axis === "row" ? ROWS : COLS)) continue;
+      if (nextPos < 0 || nextPos >= (axis === "row" ? rows() : cols())) continue;
 
       const nextCoord: Coord =
         axis === "row"
@@ -2294,7 +2389,7 @@ export function Spreadsheet() {
       const pos = axis === "row" ? item.coord.row : item.coord.col;
       if (delta < 0 && pos === atIndex) continue;
       const nextPos = pos >= atIndex ? pos + delta : pos;
-      if (nextPos < 0 || nextPos >= (axis === "row" ? ROWS : COLS)) continue;
+      if (nextPos < 0 || nextPos >= (axis === "row" ? rows() : cols())) continue;
 
       const nextCoord: Coord =
         axis === "row"
@@ -2381,7 +2476,6 @@ export function Spreadsheet() {
   const insertColLeft = () => shiftSheetAxis("col", activeCoord().col, 1);
   const deleteCurrentCol = () => shiftSheetAxis("col", activeCoord().col, -1);
 
-  // 行・列ヘッダー右クリックメニュー State
   const [headerMenu, setHeaderMenu] = createSignal<{
     type: "row" | "col";
     index: number;
@@ -2405,7 +2499,6 @@ export function Spreadsheet() {
     });
   };
 
-  // セル右クリックメニュー State & 操作関数
   const [cellMenu, setCellMenu] = createSignal<{ x: number; y: number } | null>(
     null,
   );
@@ -2432,9 +2525,6 @@ export function Spreadsheet() {
       y: Math.min(viewportSize().h - 220, Math.max(4, e.clientY - rect.top)),
     });
   };
-
-
-
 
   const cutSelection = () => {
     pushHistory();
@@ -2467,7 +2557,6 @@ export function Spreadsheet() {
     }
   };
 
-  // 編集開始・終了（編集元シートIDを記録し、別シートからの数式参照入力に対応）
   const startEditing = (initialValue?: string) => {
     pushHistory();
     setEditingSheetId(activeSheetId());
@@ -2498,7 +2587,6 @@ export function Spreadsheet() {
     gridContainerRef.focus();
   };
 
-  // マウス選択による数式参照挿入（別シート表示中は自動で Sheet2!A1 形式を付与）
   const applyFormulaRef = (
     startCoord: Coord,
     endCoord: Coord,
@@ -2602,7 +2690,6 @@ export function Spreadsheet() {
     }
   };
 
-  // マルチシート操作関数（追加・削除・切り替え・リネーム）
   const addSheet = () => {
     if (isEditing()) finishEditing();
     let idx = sheets().length + 1;
@@ -2611,7 +2698,12 @@ export function Spreadsheet() {
       idx++;
       name = `Sheet${idx}`;
     }
-    const nextSheet = createSheetModel(`sheet-${Date.now()}`, name);
+    const nextSheet = createSheetModel(
+      `sheet-${Date.now()}`,
+      name,
+      INITIAL_ROWS,
+      INITIAL_COLS,
+    );
     setSheets((prev) => [...prev, nextSheet]);
     saveCurrentScroll();
     setActiveSheetId(nextSheet.id);
@@ -2636,13 +2728,12 @@ export function Spreadsheet() {
 
   const switchSheet = (id: string) => {
     if (id === activeSheetId()) return;
-     saveCurrentScroll();
+    saveCurrentScroll();
     if (isEditing()) {
       const originSheet = editingSheet();
       const originId = toCellId(originSheet.activeCoord[0]());
       const raw = getRawCell(originId, originSheet)[0]();
       if (raw.startsWith("=")) {
-        // 数式編集中は確定せず別シートへ移動して参照選択を継続する
         setActiveSheetId(id);
         setIsFormulaBarEditing(true);
         return;
@@ -2655,7 +2746,6 @@ export function Spreadsheet() {
     gridContainerRef?.focus();
   };
 
-  // シート名変更時に他シート・自シート数式内のシート名参照も一括更新
   const renameSheet = (sheet: SheetModel, rawNextName: string) => {
     const oldName = sheet.name[0]();
     const nextName = rawNextName.trim().replace(/[!\[\]]/g, "");
@@ -2677,20 +2767,19 @@ export function Spreadsheet() {
       for (const [, [getRaw, setRaw]] of s.rawCells.entries()) {
         const val = getRaw();
         if (val.startsWith("=") && val.includes("!")) {
-          const updated = val.replace(/"[^"]*"|(?:'[^']+'|[A-Za-z0-9_ぁ-んァ-ヶ一-龠]+)!/g, (m) => {
-            if (m.startsWith('"')) return m;
-            return prefixPattern.test(m) ? newPrefix : m;
-          });
+          const updated = val.replace(
+            /"[^"]*"|(?:'[^']+'|[A-Za-z0-9_ぁ-んァ-ヶ一-龠]+)!/g,
+            (m) => {
+              if (m.startsWith('"')) return m;
+              return prefixPattern.test(m) ? newPrefix : m;
+            },
+          );
           if (updated !== val) setRaw(updated);
         }
       }
     }
     sheet.name[1](nextName);
   };
-
-
-
-
 
   const shiftFormula = (expr: string, dRow: number, dCol: number): string => {
     if (!expr.startsWith("=") || (dRow === 0 && dCol === 0)) return expr;
@@ -2709,7 +2798,7 @@ export function Spreadsheet() {
         const nextCol = colAbs ? coord.col : coord.col + dCol;
         const nextRow = rowAbs ? coord.row : coord.row + dRow;
 
-        if (nextRow < 0 || nextRow >= ROWS || nextCol < 0 || nextCol >= COLS) {
+        if (nextRow < 0 || nextRow >= rows() || nextCol < 0 || nextCol >= cols()) {
           return "#REF!";
         }
 
@@ -2720,7 +2809,6 @@ export function Spreadsheet() {
     );
   };
 
-  // コピー・ペースト（シートをまたいだコピー＆ペーストにも対応）
   const [copiedGrid, setCopiedGrid] = createSignal<{
     tsv: string;
     rawRows: string[][];
@@ -2788,18 +2876,18 @@ export function Spreadsheet() {
     const dRow = useRaw ? start.row - cached.origin.row : 0;
     const dCol = useRaw ? start.col - cached.origin.col : 0;
 
-    const maxR = Math.min(ROWS - 1, start.row + sourceRows.length - 1);
+    const maxR = Math.min(rows() - 1, start.row + sourceRows.length - 1);
     const maxC = Math.min(
-      COLS - 1,
+      cols() - 1,
       start.col + (sourceRows[0]?.length ?? 1) - 1,
     );
 
     for (let r = 0; r < sourceRows.length; r++) {
       const targetRow = start.row + r;
-      if (targetRow >= ROWS) break;
+      if (targetRow >= rows()) break;
       for (let c = 0; c < sourceRows[r].length; c++) {
         const targetCol = start.col + c;
-        if (targetCol >= COLS) break;
+        if (targetCol >= cols()) break;
         const id = toCellId({ row: targetRow, col: targetCol });
 
         const val = useRaw
@@ -2816,7 +2904,6 @@ export function Spreadsheet() {
     setFocusCoord({ row: maxR, col: maxC });
   };
 
-  // グリッド全体のキーボード操作
   const handleGridKeyDown = (e: KeyboardEvent) => {
     if (isEditing()) return;
 
@@ -2920,12 +3007,6 @@ export function Spreadsheet() {
     }
   };
 
-
-
-
-
-
-  // 分割（Split）ドラッグ＆トグル群
   const startHorizontalSplitDrag = (e: MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -3000,7 +3081,6 @@ export function Spreadsheet() {
     });
   };
 
-  // 4分割（50%）
   const toggleSplit = () => {
     if (splitX() > 0 && splitY() > 0) {
       setSplitX(0);
@@ -3016,7 +3096,6 @@ export function Spreadsheet() {
     gridContainerRef.focus();
   };
 
-  // 縦分割（左右分割）
   const toggleSplitX = () => {
     if (splitX() > 0) {
       setSplitX(0);
@@ -3030,7 +3109,6 @@ export function Spreadsheet() {
     gridContainerRef.focus();
   };
 
-  // 横分割（上下分割）
   const toggleSplitY = () => {
     if (splitY() > 0) {
       setSplitY(0);
@@ -3044,7 +3122,6 @@ export function Spreadsheet() {
     gridContainerRef.focus();
   };
 
-  // アクティブセル基準の分割（Excel準拠）
   const toggleSplitAtActive = () => {
     if (splitX() > 0 || splitY() > 0) {
       setSplitX(0);
@@ -3151,9 +3228,7 @@ export function Spreadsheet() {
     }
   };
 
-
-
- const renderCell = (
+  const renderCell = (
     r: number,
     c: number,
     pane: "corner" | "top" | "left" | "body" = "body",
@@ -3197,7 +3272,8 @@ export function Spreadsheet() {
       editingSheet().id === sheet.id &&
       !isFormulaBarEditing() &&
       isTopMostPane();
-   return (
+
+    return (
       <Show when={!isCellHidden(r, c, sheet)}>
         <td
           ref={(el) => {
@@ -3277,8 +3353,8 @@ export function Spreadsheet() {
                     : getStyle().bg,
 
             padding: "4px",
-            height: `${sheet.rowHeights[r][0]()}px`,
-            width: `${sheet.colWidths[c][0]()}px`,
+            height: `${sheet.rowHeights[r]?.[0]() ?? 27}px`,
+            width: `${sheet.colWidths[c]?.[0]() ?? 100}px`,
             "box-sizing": "border-box",
             overflow: "hidden",
             "text-align": getStyle().align,
@@ -3396,7 +3472,6 @@ export function Spreadsheet() {
     );
   };
 
-
   const renderVirtualTable = (
     rowRange: () => { start: number; end: number },
     colRange: () => { start: number; end: number },
@@ -3404,12 +3479,14 @@ export function Spreadsheet() {
     observeResize = false,
     sheet: SheetModel,
   ) => {
+    const rCount = rows(sheet);
+    const cCount = cols(sheet);
     const topSpacer = () => rowOffsets()[rowRange().start];
     const bottomSpacer = () =>
-      rowOffsets()[ROWS] - rowOffsets()[rowRange().end + 1];
+      rowOffsets()[rCount] - rowOffsets()[rowRange().end + 1];
     const leftSpacer = () => colOffsets()[colRange().start];
     const rightSpacer = () =>
-      colOffsets()[COLS] - colOffsets()[colRange().end + 1];
+      colOffsets()[cCount] - colOffsets()[colRange().end + 1];
     const visibleCols = () => indexSlice(colRange().start, colRange().end);
     const visibleRows = () => indexSlice(rowRange().start, rowRange().end);
 
@@ -3418,7 +3495,7 @@ export function Spreadsheet() {
         style={{
           "border-collapse": "collapse",
           "table-layout": "fixed",
-          width: `${colOffsets()[COLS]}px`,
+          width: `${colOffsets()[cCount]}px`,
           "margin-top": "-1px",
           "margin-left": "-1px",
         }}
@@ -3434,7 +3511,7 @@ export function Spreadsheet() {
                 ref={(el) => {
                   if (observeResize) colObserver.observe(el);
                 }}
-                style={{ width: `${sheet.colWidths[c][0]}px` }}
+                style={{ width: `${sheet.colWidths[c]?.[0]() ?? 100}px` }}
               />
             )}
           </For>
@@ -3461,7 +3538,7 @@ export function Spreadsheet() {
                 ref={(el) => {
                   if (observeResize) rowObserver.observe(el);
                 }}
-                style={{ height: `${sheet.renderedRowHeights[r][0]}px` }}
+                style={{ height: `${sheet.renderedRowHeights[r]?.[0]() ?? 27}px` }}
               >
                 <Show when={leftSpacer() > 0}>
                   <td />
@@ -3489,7 +3566,6 @@ export function Spreadsheet() {
     );
   };
 
-  // 数式バーの対象シート・セル（別シート参照中も編集元セルを操作可能にする）
   const formulaBarSheet = () =>
     isEditing() ? editingSheet() : activeSheet();
   const formulaBarCellId = () =>
@@ -3650,11 +3726,10 @@ export function Spreadsheet() {
             "line-height": "24px",
           }}
         >
-          ({activeSheet().name[0]()}: {ROWS}行 × {COLS}列 仮想スクロール対応)
+          ({activeSheet().name[0]()}: {rows()}行 × {cols()}列 仮想スクロール対応)
         </span>
       </div>
 
-      {/* ツールバー用CSS（Tooltip・ボタンスタイル） */}
       <style>{`
         .ss-tool-btn {
           position: relative;
@@ -3857,7 +3932,8 @@ export function Spreadsheet() {
         <ToolBtn tip="右罫線" onClick={() => applyBorders("right", buildBorderCss())}><Icons.BorderRight /></ToolBtn>
         <ToolBtn tip="罫線クリア" onClick={() => applyBorders("none")}><Icons.BorderNone /></ToolBtn>
       </div>
-      {/* ツールバー2段目：操作・分割・固定・検索・履歴・入出力 */}
+
+      {/* ツールバー2段目：操作・分割・固定・検索・履歴・入出力 ＋ シート別サイズ変更UI */}
       <div
         style={{
           display: "flex",
@@ -3990,6 +4066,74 @@ export function Spreadsheet() {
         >
           {isFullSize() ? <Icons.Minimize /> : <Icons.Maximize />}
         </ToolBtn>
+
+        <span style={{ color: "#ccc" }}>|</span>
+
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{
+            display: "inline-flex",
+            "align-items": "center",
+            gap: "4px",
+            "font-size": "12px",
+            "margin-left": "2px",
+          }}
+        >
+          <label style={{ display: "inline-flex", "align-items": "center", gap: "2px" }}>
+            <span>行:</span>
+            <input
+              type="number"
+              min={MIN_ROWS}
+              max={MAX_ROWS}
+              value={rowInput()}
+              onInput={(e) => setRowInput(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitGridSizeInput();
+                }
+              }}
+              style={{ width: "56px", height: "24px", padding: "0 4px", "font-size": "12px" }}
+            />
+          </label>
+
+          <label style={{ display: "inline-flex", "align-items": "center", gap: "2px" }}>
+            <span>列:</span>
+            <input
+              type="number"
+              min={MIN_COLS}
+              max={MAX_COLS}
+              value={colInput()}
+              onInput={(e) => setColInput(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitGridSizeInput();
+                }
+              }}
+              style={{ width: "48px", height: "24px", padding: "0 4px", "font-size": "12px" }}
+            />
+          </label>
+
+          <button
+            type="button"
+            onClick={commitGridSizeInput}
+            title={`${activeSheet().name[0]()} の行数・列数を適用`}
+            style={{
+              height: "24px",
+              padding: "0 6px",
+              "font-size": "11px",
+              cursor: "pointer",
+              background: "#f4f4f4",
+              border: "1px solid #ccc",
+              "border-radius": "3px",
+            }}
+          >
+            適用
+          </button>
+        </div>
       </div>
 
       {/* 4分割オーバーレイ＋2D仮想スクロール スプレッドシート本体 */}
@@ -4118,7 +4262,6 @@ export function Spreadsheet() {
           </div>
         </Show>
 
-        {/* セル内右クリックメニュー */}
         <Show when={cellMenu()}>
           {(menu) => {
             const itemStyle = {
@@ -4252,6 +4395,7 @@ export function Spreadsheet() {
             );
           }}
         </Show>
+
         <Show when={gotoOpen()}>
           <div
             onMouseDown={(e) => e.stopPropagation()}
@@ -4320,7 +4464,6 @@ export function Spreadsheet() {
           </div>
         </Show>
 
-        {/* 行番号・列ヘッダー右クリックメニュー */}
         <Show when={headerMenu()}>
           {(menu) => (
             <div
@@ -4406,7 +4549,6 @@ export function Spreadsheet() {
           )}
         </Show>
 
-        {/* 水平スプリットノブ（右上端） */}
         <Show when={splitY() > 0}>
           <div
             title="ドラッグして上下に分割（ダブルクリックで解除）"
@@ -4431,7 +4573,6 @@ export function Spreadsheet() {
           />
         </Show>
 
-        {/* 垂直スプリットノブ（左下端） */}
         <Show when={splitX() > 0}>
           <div
             title="ドラッグして左右に分割（ダブルクリックで解除）"
@@ -4456,7 +4597,6 @@ export function Spreadsheet() {
           />
         </Show>
 
-        {/* 水平スプリットバー */}
         <Show when={splitY() > 0}>
           <div
             onMouseDown={startHorizontalSplitDrag}
@@ -4480,7 +4620,6 @@ export function Spreadsheet() {
           />
         </Show>
 
-        {/* 垂直スプリットバー */}
         <Show when={splitX() > 0}>
           <div
             onMouseDown={startVerticalSplitDrag}
@@ -4504,487 +4643,526 @@ export function Spreadsheet() {
           />
         </Show>
 
-<Show when={activeSheet()} keyed>
-   {(sheet) => (
-    <>
-        {/* 1. 左上の固定コーナー */}
-        <div
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            width: `${ROW_HEADER_W}px`,
-            height: `${COL_HEADER_H}px`,
-            background: "#f4f4f4",
-            "border-right": "1px solid #ccc",
-            "border-bottom": "1px solid #ccc",
-            "box-sizing": "border-box",
-            "z-index": 6,
-          }}
-        />
-
-        {/* 2-A. 固定・分割の左列ヘッダーオーバーレイ */}
-        <Show when={freezeCols() > 0 || splitX() > 0}>
-          <div
-            ref={topColHeaderRef}
-            style={{
-              position: "absolute",
-              top: 0,
-              left: `${ROW_HEADER_W}px`,
-              width: `${activeLeftWidth()}px`,
-              height: `${COL_HEADER_H}px`,
-              overflow: "hidden",
-              background: "#e8ecf2",
-              "border-bottom": "1px solid #ccc",
-              "box-sizing": "border-box",
-              "z-index": 6,
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                width: `${colOffsets()[splitX() > 0 ? COLS : freezeCols()]}px`,
-                height: "100%",
-              }}
-            >
+        <Show when={activeSheet()} keyed>
+          {(sheet) => (
+            <>
+              {/* 1. 左上の固定コーナー */}
               <div
                 style={{
-                  width: `${colOffsets()[visibleLeftCols().start]}px`,
-                  "flex-shrink": 0,
+                  position: "absolute",
+                  top: 0,
+                  left: 0,
+                  width: `${ROW_HEADER_W}px`,
+                  height: `${COL_HEADER_H}px`,
+                  background: "#f4f4f4",
+                  "border-right": "1px solid #ccc",
+                  "border-bottom": "1px solid #ccc",
+                  "box-sizing": "border-box",
+                  "z-index": 6,
                 }}
               />
-              <For
-                each={indexSlice(
-                  visibleLeftCols().start,
-                  visibleLeftCols().end,
-                )}
-              >
-                {(c) => (
-                  <div
-                    onMouseDown={(e) => {
-                      if (e.button !== 0) return;
-                      e.preventDefault();
-                      selectEntireCol(c, e.shiftKey);
-                      if (!e.shiftKey) setHeaderDragMode("col");
-                    }}
-                    onMouseEnter={() => {
-                      if (headerDragMode() === "col") {
-                        setFocusCoord({ row: ROWS - 1, col: c });
-                      }
-                    }}
-                    onContextMenu={(e) => openHeaderContextMenu("col", c, e)}
-                    style={{
-                      position: "relative",
-                      width: `${getRenderedColWidth(c)}px`,
-                      height: "100%",
-                      "border-right":
-                        splitX() === 0 && c === freezeCols() - 1
-                          ? "2px solid #888"
-                          : "1px solid #ccc",
-                      background:
-                        c >= selectionBounds().minCol &&
-                        c <= selectionBounds().maxCol
-                          ? "#d0e4ff"
-                          : splitX() === 0 && c < freezeCols()
-                            ? "#e8ecf2"
-                            : "transparent",
-                      "box-sizing": "border-box",
-                      display: "flex",
-                      "align-items": "center",
-                      "justify-content": "center",
-                      "font-weight": "bold",
-                      "font-size": "13px",
-                      "flex-shrink": 0,
-                      cursor: "pointer",
-                    }}
-                  >
-                    {colToLetters(c)}
-                    <div
-                      onMouseDown={(e) => startColResize(c, e)}
-                      style={{
-                        position: "absolute",
-                        top: 0,
-                        right: 0,
-                        width: "5px",
-                        height: "100%",
-                        cursor: "col-resize",
-                      }}
-                    />
-                  </div>
-                )}
-              </For>
-            </div>
-          </div>
-        </Show>
-        {/* 2. 上部のメイン列ヘッダー（A, B, ..., AA...） */}
-        <div
-          ref={colHeaderRef}
-          style={{
-            position: "absolute",
-            top: 0,
-            left: `${ROW_HEADER_W}px`,
-            right: 0,
-            height: `${COL_HEADER_H}px`,
-            overflow: "hidden",
-            background: "#f4f4f4",
-            "border-bottom": "1px solid #ccc",
-            "box-sizing": "border-box",
-            "z-index": 5,
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              width: `${colOffsets()[COLS] + 20}px`,
-              height: "100%",
-            }}
-          >
-            <div
-              style={{
-                width: `${colOffsets()[visibleBodyCols().start]}px`,
-                "flex-shrink": 0,
-              }}
-            />
 
-            <For
-              each={indexSlice(visibleBodyCols().start, visibleBodyCols().end)}
-            >
-              {(c) => (
+              {/* 2-A. 固定・分割の左列ヘッダーオーバーレイ */}
+              <Show when={freezeCols() > 0 || splitX() > 0}>
                 <div
-                  onMouseDown={(e) => {
-                    if (e.button !== 0) return;
-                    e.preventDefault();
-                    selectEntireCol(c, e.shiftKey);
-                    if (!e.shiftKey) setHeaderDragMode("col");
-                  }}
-                  onMouseEnter={() => {
-                    if (headerDragMode() === "col") {
-                      setFocusCoord({ row: ROWS - 1, col: c });
-                    }
-                  }}
-                  onContextMenu={(e) => openHeaderContextMenu("col", c, e)}
+                  ref={topColHeaderRef}
                   style={{
-                    position: "relative",
-                    width: `${getRenderedColWidth(c)}px`,
-                    height: "100%",
-                    "border-right":
-                      splitX() === 0 && c === freezeCols() - 1
-                        ? "2px solid #888"
-                        : "1px solid #ccc",
-                    background:
-                      c >= selectionBounds().minCol &&
-                      c <= selectionBounds().maxCol
-                        ? "#d0e4ff"
-                        : splitX() === 0 && c < freezeCols()
-                          ? "#e8ecf2"
-                          : "transparent",
+                    position: "absolute",
+                    top: 0,
+                    left: `${ROW_HEADER_W}px`,
+                    width: `${activeLeftWidth()}px`,
+                    height: `${COL_HEADER_H}px`,
+                    overflow: "hidden",
+                    background: "#e8ecf2",
+                    "border-bottom": "1px solid #ccc",
                     "box-sizing": "border-box",
-                    display: "flex",
-                    "align-items": "center",
-                    "justify-content": "center",
-                    "font-weight": "bold",
-                    "font-size": "13px",
-                    "flex-shrink": 0,
-                    cursor: "pointer",
+                    "z-index": 6,
                   }}
                 >
-                  {colToLetters(c)}
                   <div
-                    onMouseDown={(e) => startColResize(c, e)}
                     style={{
-                      position: "absolute",
-                      top: 0,
-                      right: 0,
-                      width: "5px",
+                      display: "flex",
+                      width: `${colOffsets()[splitX() > 0 ? cols(sheet) : freezeCols()]}px`,
                       height: "100%",
-                      cursor: "col-resize",
                     }}
-                  />
+                  >
+                    <div
+                      style={{
+                        width: `${colOffsets()[visibleLeftCols().start]}px`,
+                        "flex-shrink": 0,
+                      }}
+                    />
+                    <For
+                      each={indexSlice(
+                        visibleLeftCols().start,
+                        visibleLeftCols().end,
+                      )}
+                    >
+                      {(c) => (
+                        <div
+                          onMouseDown={(e) => {
+                            if (e.button !== 0) return;
+                            e.preventDefault();
+                            selectEntireCol(c, e.shiftKey);
+                            if (!e.shiftKey) setHeaderDragMode("col");
+                          }}
+                          onMouseEnter={() => {
+                            if (headerDragMode() === "col") {
+                              setFocusCoord({ row: rows(sheet) - 1, col: c });
+                            }
+                          }}
+                          onContextMenu={(e) => openHeaderContextMenu("col", c, e)}
+                          style={{
+                            position: "relative",
+                            width: `${getRenderedColWidth(c)}px`,
+                            height: "100%",
+                            "border-right":
+                              splitX() === 0 && c === freezeCols() - 1
+                                ? "2px solid #888"
+                                : "1px solid #ccc",
+                            background:
+                              c >= selectionBounds().minCol &&
+                              c <= selectionBounds().maxCol
+                                ? "#d0e4ff"
+                                : splitX() === 0 && c < freezeCols()
+                                  ? "#e8ecf2"
+                                  : "transparent",
+                            "box-sizing": "border-box",
+                            display: "flex",
+                            "align-items": "center",
+                            "justify-content": "center",
+                            "font-weight": "bold",
+                            "font-size": "13px",
+                            "flex-shrink": 0,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {colToLetters(c)}
+                          <div
+                            onMouseDown={(e) => startColResize(c, e)}
+                            style={{
+                              position: "absolute",
+                              top: 0,
+                              right: 0,
+                              width: "5px",
+                              height: "100%",
+                              cursor: "col-resize",
+                            }}
+                          />
+                        </div>
+                      )}
+                    </For>
+                  </div>
                 </div>
-              )}
-            </For>
-          </div>
-        </div>
+              </Show>
 
-        {/* 3-A. 固定・分割の上行ヘッダーオーバーレイ */}
-        <Show when={freezeRows() > 0 || splitY() > 0}>
-          <div
-            ref={leftRowHeaderRef}
-            style={{
-              position: "absolute",
-              top: `${COL_HEADER_H}px`,
-              left: 0,
-              width: `${ROW_HEADER_W}px`,
-              height: `${activeTopHeight()}px`,
-              overflow: "hidden",
-              background: "#e8ecf2",
-              "border-right": "1px solid #ccc",
-              "box-sizing": "border-box",
-              "z-index": 6,
-            }}
-          >
-            <div
-              style={{
-                width: "100%",
-                height: `${rowOffsets()[splitY() > 0 ? ROWS : freezeRows()]}px`,
-              }}
-            >
+              {/* 2. 上部のメイン列ヘッダー */}
               <div
-                style={{ height: `${rowOffsets()[visibleTopRows().start]}px` }}
-              />
-              <For
-                each={indexSlice(visibleTopRows().start, visibleTopRows().end)}
+                ref={colHeaderRef}
+                style={{
+                  position: "absolute",
+                  top: 0,
+                  left: `${ROW_HEADER_W}px`,
+                  right: 0,
+                  height: `${COL_HEADER_H}px`,
+                  overflow: "hidden",
+                  background: "#f4f4f4",
+                  "border-bottom": "1px solid #ccc",
+                  "box-sizing": "border-box",
+                  "z-index": 5,
+                }}
               >
-                {(r) => (
-                  <div
-                    onMouseDown={(e) => {
-                      if (e.button !== 0) return;
-                      e.preventDefault();
-                      selectEntireRow(r, e.shiftKey);
-                      if (!e.shiftKey) setHeaderDragMode("row");
-                    }}
-                    onMouseEnter={() => {
-                      if (headerDragMode() === "row") {
-                        setFocusCoord({ row: r, col: COLS - 1 });
-                      }
-                    }}
-                    onContextMenu={(e) => openHeaderContextMenu("row", r, e)}
-                    style={{
-                      position: "relative",
-                      width: "100%",
-                      height: `${getRenderedRowHeight(r)}px`,
-                      "border-bottom":
-                        splitY() === 0 && r === freezeRows() - 1
-                          ? "2px solid #888"
-                          : "1px solid #ccc",
-                      background:
-                        r >= selectionBounds().minRow &&
-                        r <= selectionBounds().maxRow
-                          ? "#d0e4ff"
-                          : splitY() === 0 && r < freezeRows()
-                            ? "#e8ecf2"
-                            : "transparent",
-                      "box-sizing": "border-box",
-                      display: "flex",
-                      "align-items": "center",
-                      "justify-content": "center",
-                      "font-size": "13px",
-                      cursor: "pointer",
-                    }}
-                  >
-                    {r + 1}
-                    <div
-                      onMouseDown={(e) => startRowResize(r, e)}
-                      style={{
-                        position: "absolute",
-                        bottom: 0,
-                        left: 0,
-                        width: "100%",
-                        height: "5px",
-                        cursor: "row-resize",
-                      }}
-                    />
-                  </div>
-                )}
-              </For>
-            </div>
-          </div>
-        </Show>
-
-        {/* 3. 左部のメイン行番号オーバーレイ（1, 2, 3...） */}
-        <div
-          ref={rowHeaderRef}
-          style={{
-            position: "absolute",
-            top: `${COL_HEADER_H}px`,
-            left: 0,
-            bottom: 0,
-            width: `${ROW_HEADER_W}px`,
-            overflow: "hidden",
-            background: "#f4f4f4",
-            "border-right": "1px solid #ccc",
-            "box-sizing": "border-box",
-            "z-index": 5,
-          }}
-        >
-          <div
-            style={{
-              width: "100%",
-              height: `${rowOffsets()[ROWS] + 20}px`,
-            }}
-          >
-            <div
-              style={{ height: `${rowOffsets()[visibleBodyRows().start]}px` }}
-            />
-            <For
-              each={indexSlice(visibleBodyRows().start, visibleBodyRows().end)}
-            >
-              {(r) => (
                 <div
-                  onMouseDown={(e) => {
-                    if (e.button !== 0) return;
-                    e.preventDefault();
-                    selectEntireRow(r, e.shiftKey);
-                    if (!e.shiftKey) setHeaderDragMode("row");
-                  }}
-                  onMouseEnter={() => {
-                    if (headerDragMode() === "row") {
-                      setFocusCoord({ row: r, col: COLS - 1 });
-                    }
-                  }}
-                  onContextMenu={(e) => openHeaderContextMenu("row", r, e)}
                   style={{
-                    position: "relative",
-                    width: "100%",
-                    height: `${getRenderedRowHeight(r)}px`,
-                    "border-bottom":
-                      splitY() === 0 && r === freezeRows() - 1
-                        ? "2px solid #888"
-                        : "1px solid #ccc",
-                    background:
-                      r >= selectionBounds().minRow &&
-                      r <= selectionBounds().maxRow
-                        ? "#d0e4ff"
-                        : splitY() === 0 && r < freezeRows()
-                          ? "#e8ecf2"
-                          : "transparent",
-                    "box-sizing": "border-box",
                     display: "flex",
-                    "align-items": "center",
-                    "justify-content": "center",
-                    "font-size": "13px",
-                    cursor: "pointer",
+                    width: `${colOffsets()[cols(sheet)] + 20}px`,
+                    height: "100%",
                   }}
                 >
-                  {r + 1}
                   <div
-                    onMouseDown={(e) => startRowResize(r, e)}
                     style={{
-                      position: "absolute",
-                      bottom: 0,
-                      left: 0,
-                      width: "100%",
-                      height: "5px",
-                      cursor: "row-resize",
+                      width: `${colOffsets()[visibleBodyCols().start]}px`,
+                      "flex-shrink": 0,
                     }}
                   />
+
+                  <For
+                    each={indexSlice(
+                      visibleBodyCols().start,
+                      visibleBodyCols().end,
+                    )}
+                  >
+                    {(c) => (
+                      <div
+                        onMouseDown={(e) => {
+                          if (e.button !== 0) return;
+                          e.preventDefault();
+                          selectEntireCol(c, e.shiftKey);
+                          if (!e.shiftKey) setHeaderDragMode("col");
+                        }}
+                        onMouseEnter={() => {
+                          if (headerDragMode() === "col") {
+                            setFocusCoord({ row: rows(sheet) - 1, col: c });
+                          }
+                        }}
+                        onContextMenu={(e) => openHeaderContextMenu("col", c, e)}
+                        style={{
+                          position: "relative",
+                          width: `${getRenderedColWidth(c)}px`,
+                          height: "100%",
+                          "border-right":
+                            splitX() === 0 && c === freezeCols() - 1
+                              ? "2px solid #888"
+                              : "1px solid #ccc",
+                          background:
+                            c >= selectionBounds().minCol &&
+                            c <= selectionBounds().maxCol
+                              ? "#d0e4ff"
+                              : splitX() === 0 && c < freezeCols()
+                                ? "#e8ecf2"
+                                : "transparent",
+                          "box-sizing": "border-box",
+                          display: "flex",
+                          "align-items": "center",
+                          "justify-content": "center",
+                          "font-weight": "bold",
+                          "font-size": "13px",
+                          "flex-shrink": 0,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {colToLetters(c)}
+                        <div
+                          onMouseDown={(e) => startColResize(c, e)}
+                          style={{
+                            position: "absolute",
+                            top: 0,
+                            right: 0,
+                            width: "5px",
+                            height: "100%",
+                            cursor: "col-resize",
+                          }}
+                        />
+                      </div>
+                    )}
+                  </For>
                 </div>
-              )}
-            </For>
-          </div>
-        </div>
+              </div>
 
-        {/* 4-A. 左上コーナーオーバーレイ（行・列ともに固定またはスプリット） */}
-        <Show
-          when={
-            (freezeRows() > 0 || splitY() > 0) &&
-            (freezeCols() > 0 || splitX() > 0)
-          }
-        >
-          <div
-            class="no-scrollbar"
-            ref={cornerSplitRef}
-            onKeyDown={handleGridKeyDown}
-            onScroll={() => syncScroll("corner")}
-            onWheel={(e) => handlePaneWheel("corner", e)}
-            style={{
-              position: "absolute",
-              top: `${COL_HEADER_H}px`,
-              left: `${ROW_HEADER_W}px`,
-              width: `${activeLeftWidth()}px`,
-              height: `${activeTopHeight()}px`,
-              overflow: "hidden",
-              "overflow-anchor": "none",
-              "border-right": splitX() > 0 ? "none" : "2px solid #888",
-              "border-bottom": splitY() > 0 ? "none" : "2px solid #888",
-              "box-sizing": "border-box",
-              "z-index": 4,
-              background: "#fff",
-            }}
-          >
-            {renderVirtualTable(visibleTopRows, visibleLeftCols, "corner", false, sheet)}
-          </div>
-        </Show>
+              {/* 3-A. 固定・分割の上行ヘッダーオーバーレイ */}
+              <Show when={freezeRows() > 0 || splitY() > 0}>
+                <div
+                  ref={leftRowHeaderRef}
+                  style={{
+                    position: "absolute",
+                    top: `${COL_HEADER_H}px`,
+                    left: 0,
+                    width: `${ROW_HEADER_W}px`,
+                    height: `${activeTopHeight()}px`,
+                    overflow: "hidden",
+                    background: "#e8ecf2",
+                    "border-right": "1px solid #ccc",
+                    "box-sizing": "border-box",
+                    "z-index": 6,
+                  }}
+                >
+                  <div
+                    style={{
+                      width: "100%",
+                      height: `${rowOffsets()[splitY() > 0 ? rows(sheet) : freezeRows()]}px`,
+                    }}
+                  >
+                    <div
+                      style={{
+                        height: `${rowOffsets()[visibleTopRows().start]}px`,
+                      }}
+                    />
+                    <For
+                      each={indexSlice(
+                        visibleTopRows().start,
+                        visibleTopRows().end,
+                      )}
+                    >
+                      {(r) => (
+                        <div
+                          onMouseDown={(e) => {
+                            if (e.button !== 0) return;
+                            e.preventDefault();
+                            selectEntireRow(r, e.shiftKey);
+                            if (!e.shiftKey) setHeaderDragMode("row");
+                          }}
+                          onMouseEnter={() => {
+                            if (headerDragMode() === "row") {
+                              setFocusCoord({ row: r, col: cols(sheet) - 1 });
+                            }
+                          }}
+                          onContextMenu={(e) => openHeaderContextMenu("row", r, e)}
+                          style={{
+                            position: "relative",
+                            width: "100%",
+                            height: `${getRenderedRowHeight(r)}px`,
+                            "border-bottom":
+                              splitY() === 0 && r === freezeRows() - 1
+                                ? "2px solid #888"
+                                : "1px solid #ccc",
+                            background:
+                              r >= selectionBounds().minRow &&
+                              r <= selectionBounds().maxRow
+                                ? "#d0e4ff"
+                                : splitY() === 0 && r < freezeRows()
+                                  ? "#e8ecf2"
+                                  : "transparent",
+                            "box-sizing": "border-box",
+                            display: "flex",
+                            "align-items": "center",
+                            "justify-content": "center",
+                            "font-size": "13px",
+                            cursor: "pointer",
+                          }}
+                        >
+                          {r + 1}
+                          <div
+                            onMouseDown={(e) => startRowResize(r, e)}
+                            style={{
+                              position: "absolute",
+                              bottom: 0,
+                              left: 0,
+                              width: "100%",
+                              height: "5px",
+                              cursor: "row-resize",
+                            }}
+                          />
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </div>
+              </Show>
 
-        {/* 4-B. 上部オーバーレイ（固定行または水平スプリット上側） */}
-        <Show when={freezeRows() > 0 || splitY() > 0}>
-          <div
-            class="no-x-scrollbar"
-            ref={topFreezeRef}
-            onKeyDown={handleGridKeyDown}
-            onScroll={() => syncScroll("top")}
-            onWheel={(e) => handlePaneWheel("top", e)}
-            style={{
-              position: "absolute",
-              top: `${COL_HEADER_H}px`,
-              left: `${ROW_HEADER_W}px`,
-              right: 0,
-              height: `${activeTopHeight()}px`,
-              "overflow-x": "hidden",
-              "overflow-y": splitY() > 0 ? "auto" : "hidden",
-              "overflow-anchor": "none",
-              "border-bottom": splitY() > 0 ? "none" : "2px solid #888",
-              "box-sizing": "border-box",
-              "z-index": 3,
-              background: "#fff",
-            }}
-          >
-            {renderVirtualTable(visibleTopRows, visibleBodyCols, "top", false, sheet)}
-          </div>
-        </Show>
+              {/* 3. 左部のメイン行番号オーバーレイ */}
+              <div
+                ref={rowHeaderRef}
+                style={{
+                  position: "absolute",
+                  top: `${COL_HEADER_H}px`,
+                  left: 0,
+                  bottom: 0,
+                  width: `${ROW_HEADER_W}px`,
+                  overflow: "hidden",
+                  background: "#f4f4f4",
+                  "border-right": "1px solid #ccc",
+                  "box-sizing": "border-box",
+                  "z-index": 5,
+                }}
+              >
+                <div
+                  style={{
+                    width: "100%",
+                    height: `${rowOffsets()[rows(sheet)] + 20}px`,
+                  }}
+                >
+                  <div
+                    style={{
+                      height: `${rowOffsets()[visibleBodyRows().start]}px`,
+                    }}
+                  />
+                  <For
+                    each={indexSlice(
+                      visibleBodyRows().start,
+                      visibleBodyRows().end,
+                    )}
+                  >
+                    {(r) => (
+                      <div
+                        onMouseDown={(e) => {
+                          if (e.button !== 0) return;
+                          e.preventDefault();
+                          selectEntireRow(r, e.shiftKey);
+                          if (!e.shiftKey) setHeaderDragMode("row");
+                        }}
+                        onMouseEnter={() => {
+                          if (headerDragMode() === "row") {
+                            setFocusCoord({ row: r, col: cols(sheet) - 1 });
+                          }
+                        }}
+                        onContextMenu={(e) => openHeaderContextMenu("row", r, e)}
+                        style={{
+                          position: "relative",
+                          width: "100%",
+                          height: `${getRenderedRowHeight(r)}px`,
+                          "border-bottom":
+                            splitY() === 0 && r === freezeRows() - 1
+                              ? "2px solid #888"
+                              : "1px solid #ccc",
+                          background:
+                            r >= selectionBounds().minRow &&
+                            r <= selectionBounds().maxRow
+                              ? "#d0e4ff"
+                              : splitY() === 0 && r < freezeRows()
+                                ? "#e8ecf2"
+                                : "transparent",
+                          "box-sizing": "border-box",
+                          display: "flex",
+                          "align-items": "center",
+                          "justify-content": "center",
+                          "font-size": "13px",
+                          cursor: "pointer",
+                        }}
+                      >
+                        {r + 1}
+                        <div
+                          onMouseDown={(e) => startRowResize(r, e)}
+                          style={{
+                            position: "absolute",
+                            bottom: 0,
+                            left: 0,
+                            width: "100%",
+                            height: "5px",
+                            cursor: "row-resize",
+                          }}
+                        />
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </div>
 
-        {/* 4-C. 左部オーバーレイ（固定列または垂直スプリット左側） */}
-        <Show when={freezeCols() > 0 || splitX() > 0}>
-          <div
-            ref={leftFreezeRef}
-            onKeyDown={handleGridKeyDown}
-            onScroll={() => syncScroll("left")}
-            onWheel={(e) => handlePaneWheel("left", e)}
-            style={{
-              position: "absolute",
-              top: `${COL_HEADER_H}px`,
-              left: `${ROW_HEADER_W}px`,
-              bottom: 0,
-              width: `${activeLeftWidth()}px`,
-              "overflow-x": splitX() > 0 ? "auto" : "hidden",
-              "overflow-y": "hidden",
-              "overflow-anchor": "none",
-              "border-right": splitX() > 0 ? "none" : "2px solid #888",
-              "box-sizing": "border-box",
-              "z-index": 3,
-              background: "#fff",
-            }}
-          >
-            {renderVirtualTable(visibleBodyRows, visibleLeftCols, "left", false, sheet)}
-          </div>
-        </Show>
+              {/* 4-A. 左上コーナーオーバーレイ */}
+              <Show
+                when={
+                  (freezeRows() > 0 || splitY() > 0) &&
+                  (freezeCols() > 0 || splitX() > 0)
+                }
+              >
+                <div
+                  class="no-scrollbar"
+                  ref={cornerSplitRef}
+                  onKeyDown={handleGridKeyDown}
+                  onScroll={() => syncScroll("corner")}
+                  onWheel={(e) => handlePaneWheel("corner", e)}
+                  style={{
+                    position: "absolute",
+                    top: `${COL_HEADER_H}px`,
+                    left: `${ROW_HEADER_W}px`,
+                    width: `${activeLeftWidth()}px`,
+                    height: `${activeTopHeight()}px`,
+                    overflow: "hidden",
+                    "overflow-anchor": "none",
+                    "border-right": splitX() > 0 ? "none" : "2px solid #888",
+                    "border-bottom": splitY() > 0 ? "none" : "2px solid #888",
+                    "box-sizing": "border-box",
+                    "z-index": 4,
+                    background: "#fff",
+                  }}
+                >
+                  {renderVirtualTable(
+                    visibleTopRows,
+                    visibleLeftCols,
+                    "corner",
+                    false,
+                    sheet,
+                  )}
+                </div>
+              </Show>
 
-        {/* 4. データグリッド本体（スクロール領域・キーボード受付） */}
-        <div
-          ref={(el) => {
-            gridContainerRef = el;
-            viewportObserver.observe(el);
-          }}
-          tabIndex={0}
-          onKeyDown={handleGridKeyDown}
-          onScroll={() => syncScroll("body")}
-          style={{
-            position: "absolute",
-            top: `${COL_HEADER_H}px`,
-            left: `${ROW_HEADER_W}px`,
-            right: 0,
-            bottom: 0,
-            overflow: "auto",
-            "overflow-anchor": "none",
-            outline: "none",
-          }}
-        >
-          {renderVirtualTable(visibleBodyRows, visibleBodyCols, "body", true,sheet)}
-        </div>
-         </>
+              {/* 4-B. 上部オーバーレイ */}
+              <Show when={freezeRows() > 0 || splitY() > 0}>
+                <div
+                  class="no-x-scrollbar"
+                  ref={topFreezeRef}
+                  onKeyDown={handleGridKeyDown}
+                  onScroll={() => syncScroll("top")}
+                  onWheel={(e) => handlePaneWheel("top", e)}
+                  style={{
+                    position: "absolute",
+                    top: `${COL_HEADER_H}px`,
+                    left: `${ROW_HEADER_W}px`,
+                    right: 0,
+                    height: `${activeTopHeight()}px`,
+                    "overflow-x": "hidden",
+                    "overflow-y": splitY() > 0 ? "auto" : "hidden",
+                    "overflow-anchor": "none",
+                    "border-bottom": splitY() > 0 ? "none" : "2px solid #888",
+                    "box-sizing": "border-box",
+                    "z-index": 3,
+                    background: "#fff",
+                  }}
+                >
+                  {renderVirtualTable(
+                    visibleTopRows,
+                    visibleBodyCols,
+                    "top",
+                    false,
+                    sheet,
+                  )}
+                </div>
+              </Show>
+
+              {/* 4-C. 左部オーバーレイ */}
+              <Show when={freezeCols() > 0 || splitX() > 0}>
+                <div
+                  ref={leftFreezeRef}
+                  onKeyDown={handleGridKeyDown}
+                  onScroll={() => syncScroll("left")}
+                  onWheel={(e) => handlePaneWheel("left", e)}
+                  style={{
+                    position: "absolute",
+                    top: `${COL_HEADER_H}px`,
+                    left: `${ROW_HEADER_W}px`,
+                    bottom: 0,
+                    width: `${activeLeftWidth()}px`,
+                    "overflow-x": splitX() > 0 ? "auto" : "hidden",
+                    "overflow-y": "hidden",
+                    "overflow-anchor": "none",
+                    "border-right": splitX() > 0 ? "none" : "2px solid #888",
+                    "box-sizing": "border-box",
+                    "z-index": 3,
+                    background: "#fff",
+                  }}
+                >
+                  {renderVirtualTable(
+                    visibleBodyRows,
+                    visibleLeftCols,
+                    "left",
+                    false,
+                    sheet,
+                  )}
+                </div>
+              </Show>
+
+              {/* 4. データグリッド本体 */}
+              <div
+                ref={(el) => {
+                  gridContainerRef = el;
+                  viewportObserver.observe(el);
+                }}
+                tabIndex={0}
+                onKeyDown={handleGridKeyDown}
+                onScroll={() => syncScroll("body")}
+                style={{
+                  position: "absolute",
+                  top: `${COL_HEADER_H}px`,
+                  left: `${ROW_HEADER_W}px`,
+                  right: 0,
+                  bottom: 0,
+                  overflow: "auto",
+                  "overflow-anchor": "none",
+                  outline: "none",
+                }}
+              >
+                {renderVirtualTable(
+                  visibleBodyRows,
+                  visibleBodyCols,
+                  "body",
+                  true,
+                  sheet,
+                )}
+              </div>
+            </>
           )}
         </Show>
       </div>
+
       {/* マルチシート切り替えタブバー */}
       <div
         style={{
@@ -5126,17 +5304,15 @@ export function Spreadsheet() {
           "flex-shrink": 0,
         }}
       >
-        {/* 左側：選択範囲と状態 */}
         <div style={{ display: "flex", gap: "12px", "align-items": "center" }}>
           <span>
-            シート: <strong>{activeSheet().name[0]()}</strong>
+            シート: <strong>{activeSheet().name[0]()}</strong> ({rows()}×{cols()})
           </span>
           <span>
             選択: <strong>{selectionStats().rangeLabel}</strong>
           </span>
         </div>
 
-        {/* 右側：集計結果（数値が1つ以上ある場合のみ合計・個数を表示） */}
         <Show when={selectionStats().isMulti}>
           <div style={{ display: "flex", gap: "12px", "align-items": "center" }}>
             <Show when={selectionStats().overflow}>

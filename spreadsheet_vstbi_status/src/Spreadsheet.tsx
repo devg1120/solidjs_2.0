@@ -1017,7 +1017,9 @@ export function Spreadsheet() {
     createSignal(27),
   );
 
+  let isResizingAxis = false;
   const colObserver = new ResizeObserver((entries) => {
+    if (isResizingAxis) return;
     for (const entry of entries) {
       const idx = Number((entry.target as HTMLElement).dataset.colIdx);
       if (!isNaN(idx) && renderedColWidths[idx]) {
@@ -1030,6 +1032,7 @@ export function Spreadsheet() {
   });
 
   const rowObserver = new ResizeObserver((entries) => {
+    if (isResizingAxis) return;
     for (const entry of entries) {
       const idx = Number((entry.target as HTMLElement).dataset.rowIdx);
       if (!isNaN(idx) && renderedRowHeights[idx]) {
@@ -1225,6 +1228,7 @@ export function Spreadsheet() {
   });
 
   // キーボード移動時に画面外のセルへ自動スクロール追従
+  /*
   createEffect(
     () => {
       const { row, col } = activeCoord();
@@ -1257,10 +1261,45 @@ export function Spreadsheet() {
       }
     },
   );
+*/
+ createEffect(
+    () => activeCoord(),
+    ({ row, col }) => {
+      if (!gridContainerRef) return;
+      const { top, bottom, left, right, fH, fW } = untrack(() => {
+        const rOff = rowOffsets();
+        const cOff = colOffsets();
+        return {
+          top: rOff[row],
+          bottom: rOff[row + 1],
+          left: cOff[col],
+          right: cOff[col + 1],
+          fH: freezeHeight(),
+          fW: freezeWidth(),
+        };
+      });
+
+      const { scrollTop, scrollLeft, clientHeight, clientWidth } =
+        gridContainerRef;
+
+      if (top < scrollTop + fH) {
+        gridContainerRef.scrollTop = Math.max(0, top - fH);
+      } else if (bottom > scrollTop + clientHeight) {
+        gridContainerRef.scrollTop = bottom - clientHeight;
+      }
+
+      if (left < scrollLeft + fW) {
+        gridContainerRef.scrollLeft = Math.max(0, left - fW);
+      } else if (right > scrollLeft + clientWidth) {
+        gridContainerRef.scrollLeft = right - clientWidth;
+      }
+    },
+  );
 
   const startColResize = (colIdx: number, e: MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    isResizingAxis = true;
     pushHistory();
     const startX = e.clientX;
     const [getWidth, setWidth] = colWidths[colIdx];
@@ -1273,6 +1312,7 @@ export function Spreadsheet() {
     };
 
     const onMouseUp = () => {
+      isResizingAxis = false; 
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("mouseup", onMouseUp);
     };
@@ -1284,6 +1324,7 @@ export function Spreadsheet() {
   const startRowResize = (rowIdx: number, e: MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    isResizingAxis = true;
     pushHistory();
     const startY = e.clientY;
     const [getHeight, setHeight] = rowHeights[rowIdx];
@@ -1299,6 +1340,7 @@ export function Spreadsheet() {
     };
 
     const onMouseUp = () => {
+      isResizingAxis = false; 
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("mouseup", onMouseUp);
     };

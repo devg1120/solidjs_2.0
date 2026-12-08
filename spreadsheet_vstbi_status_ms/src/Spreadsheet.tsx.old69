@@ -302,8 +302,10 @@ export function Spreadsheet() {
   const MAX_ROWS = 5000;
   const MIN_COLS = 1;
   const MAX_COLS = 702; // A 〜 ZZ まで対応
-  const INITIAL_ROWS = 1000;
-  const INITIAL_COLS = 100;
+  //const INITIAL_ROWS = 1000;
+  //const INITIAL_COLS = 100;
+  const INITIAL_ROWS = 150;
+  const INITIAL_COLS = 30;
 
   const VIEWPORT_W = 650;
   const VIEWPORT_H = 360;
@@ -1697,7 +1699,6 @@ createEffect(
     };
 
     const onMouseUp = () => {
-      isResizingAxis = false;
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("mouseup", onMouseUp);
     };
@@ -3505,24 +3506,17 @@ createEffect(
           <Show when={leftSpacer() > 0}>
             <col style={{ width: `${leftSpacer()}px` }} />
           </Show>
-<For each={visibleCols()}>
-  {(c) => {
-    const bindColRef = (el: HTMLTableColElement) => {
-      if (observeResize) {
-        colObserver.observe(el);
-        onCleanup(() => colObserver.unobserve(el));
-      }
-    };
-    return (
-      <col
-        data-col-idx={c}
-        ref={bindColRef}
-        style={{ width: `${sheet.colWidths[c]?.[0]() ?? 100}px` }}
-      />
-    );
-  }}
-</For>
-
+          <For each={visibleCols()}>
+            {(c) => (
+              <col
+                data-col-idx={c}
+                ref={(el) => {
+                  if (observeResize) colObserver.observe(el);
+                }}
+                style={{ width: `${sheet.colWidths[c]?.[0]() ?? 100}px` }}
+              />
+            )}
+          </For>
           <Show when={rightSpacer() > 0}>
             <col style={{ width: `${rightSpacer()}px` }} />
           </Show>
@@ -3539,35 +3533,25 @@ createEffect(
               />
             </tr>
           </Show>
-
-<For each={visibleRows()}>
-  {(r) => {
-    const bindRowRef = (el: HTMLTableRowElement) => {
-      if (observeResize) {
-        rowObserver.observe(el);
-        onCleanup(() => rowObserver.unobserve(el));
-      }
-    };
-    return (
-      <tr
-        data-row-idx={r}
-        ref={bindRowRef}
-        style={{ height: `${sheet.renderedRowHeights[r]?.[0]() ?? 27}px` }}
-      >
-        <Show when={leftSpacer() > 0}>
-          <td />
-        </Show>
-        <For each={visibleCols()}>{(c) => renderCell(r, c, pane, sheet)}</For>
-        <Show when={rightSpacer() > 0}>
-          <td />
-        </Show>
-      </tr>
-    );
-  }}
-</For>
-
-
-
+          <For each={visibleRows()}>
+            {(r) => (
+              <tr
+                data-row-idx={r}
+                ref={(el) => {
+                  if (observeResize) rowObserver.observe(el);
+                }}
+                style={{ height: `${sheet.renderedRowHeights[r]?.[0]() ?? 27}px` }}
+              >
+                <Show when={leftSpacer() > 0}>
+                  <td />
+                </Show>
+                <For each={visibleCols()}>{(c) => renderCell(r, c, pane, sheet)}</For>
+                <Show when={rightSpacer() > 0}>
+                  <td />
+                </Show>
+              </tr>
+            )}
+          </For>
           <Show when={bottomSpacer() > 0}>
             <tr style={{ height: `${bottomSpacer()}px` }}>
               <td

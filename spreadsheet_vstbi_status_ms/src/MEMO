@@ -43,7 +43,7 @@ Spreadsheet.tsx.old65   multi sheet BUGFIX
 Spreadsheet.tsx.old66   multi sheet BUGFIX
 Spreadsheet.tsx.old67  row/cols可変実装 by gemini
 Spreadsheet.tsx.old68   row/col resize BUG FIX
-Spreadsheet.tsx.old69   BUG FIX
+Spreadsheet.tsx.old69   row/col init 150/ 30
 
  
 

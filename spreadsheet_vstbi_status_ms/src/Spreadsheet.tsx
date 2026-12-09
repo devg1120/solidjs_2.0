@@ -3927,9 +3927,15 @@ createEffect(
       "font-size": "12px",
     }}
   >
+  {/*
     <span style={{ "font-weight": "bold" }}>Aa</span>
     <span>フォント</span>
     <span style={{ "font-size": "10px" }}>{fontMenuOpen() ? "▲" : "▼"}</span>
+    */}
+    <span style={{ "width" : "10px", "font-weight": "bold", "font-family": getFontFamilyCss(currentStyle().fontFamily) }}>Aa</span>
+    <span style={{ "width" : "50px", "font-family": getFontFamilyCss(currentStyle().fontFamily) }}>フォント</span>
+    <span style={{ "font-size": "10px" }}>{fontMenuOpen() ? "▲" : "▼"}</span>
+    <span style={{ "width" : "50px" }}>{currentStyle().fontFamily }</span>
   </button>
 
   <Show when={fontMenuOpen()}>

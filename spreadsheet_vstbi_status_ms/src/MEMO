@@ -45,6 +45,7 @@ Spreadsheet.tsx.old67  row/cols可変実装 by gemini
 Spreadsheet.tsx.old68   row/col resize BUG FIX
 Spreadsheet.tsx.old69   row/col init 150/ 30
 Spreadsheet.tsx.old70   font-name select
+Spreadsheet.tsx.old71   font-name select UP / menu dynamic style
 
  
 

@@ -27,56 +27,32 @@ export interface ToolbarHeaderProps {
 export default function ToolbarHeader(props: ToolbarHeaderProps) {
   let fileInputRef: HTMLInputElement | undefined;
 
-  const btn = (active = false, disabled = false) =>
-    getToolBtnStyle(props.theme, active, disabled);
+  const btn = (active = false, disabled = false) => ({
+    ...getToolBtnStyle(props.theme, active, disabled),
+    'white-space': 'nowrap' as const,
+    'flex-shrink': 0,
+  });
 
   return (
     <header
       style={{
         display: 'flex',
-        'align-items': 'center',
-        'justify-content': 'space-between',
-        gap: '10px',
+        'flex-direction': 'column',
+        'align-items': 'stretch',
+        gap: '8px',
         padding: '10px 16px',
         'background-color': props.theme.surface,
         'border-bottom': `1px solid ${props.theme.border}`,
         'box-shadow': '0 1px 3px rgba(0, 0, 0, 0.08)',
-        'flex-wrap': 'wrap',
         'z-index': 10,
       }}
     >
-      <div style={{ display: 'flex', 'align-items': 'center', gap: '10px' }}>
-        <div
-          style={{
-            width: '30px',
-            height: '30px',
-            'border-radius': '8px',
-            background: 'linear-gradient(135deg, #3b82f6 0%, #6366f1 100%)',
-            display: 'flex',
-            'align-items': 'center',
-            'justify-content': 'center',
-            color: '#ffffff',
-            'font-weight': '800',
-            'font-size': '14px',
-            'box-shadow': '0 2px 6px rgba(59, 130, 246, 0.35)',
-          }}
-        >
-          D
-        </div>
-        <div>
-          <div style={{ 'font-size': '14px', 'font-weight': '700', 'line-height': '1.2' }}>
-            SVG &amp; Diagram Studio
-          </div>
-          <div style={{ 'font-size': '11px', color: props.theme.textMuted }}>
-            図形・スイムレーン・フローチャート作図エディタ
-          </div>
-        </div>
-      </div>
 
-      {/* 図形追加＆ダイアグラムツール群 */}
+      {/* 2段目（左寄り）：長方形〜テンプレ挿入ツール群 */}
       <div
         style={{
           display: 'flex',
+          'align-self': 'flex-start',
           'align-items': 'center',
           gap: '6px',
           padding: '4px',
@@ -158,79 +134,43 @@ export default function ToolbarHeader(props: ToolbarHeaderProps) {
           }}
         />
 
-        <select
-          value={props.presetType}
-          onChange={(e) => props.onChangePresetType(e.currentTarget.value as DiagramPresetType)}
+        {/* テンプレート選択＆挿入ボタン */}
+        <div
           style={{
-            ...getInputStyle(props.theme),
-            width: '108px',
-            'min-width': '0',
-            'max-width': '108px',
-            'flex-shrink': '0',
+            display: 'inline-flex',
+            'align-items': 'center',
+            gap: '6px',
+            'flex-shrink': 0,
           }}
-          title="ダイアグラムテンプレート種別"
         >
-          <option value="flowchart">フロー</option>
-          <option value="swimlane">レーン</option>
-          <option value="sequence">シーケンス</option>
-          <option value="mindmap">マインド</option>
-        </select>
-        <button
-          type="button"
-          onClick={() => props.onApplyPreset(props.presetType)}
-          style={btn()}
-          title="テンプレートをキャンバスに展開"
-        >
-          テンプレ挿入
-        </button>
-      </div>
-
-      {/* 入出力・テーマ・コード表示アクション */}
-      <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'flex-wrap': 'wrap' }}>
-        <button
-          type="button"
-          style={btn(props.darkMode)}
-          onClick={props.onToggleDarkMode}
-          title="ライト/ダークモード切り替え"
-        >
-          <span>{props.darkMode ? '☀' : '☾'}</span>
-          {props.darkMode ? 'ライト' : 'ダーク'}
-        </button>
-        <button style={btn()} onClick={props.onExportSvg}>
-          SVG保存
-        </button>
-        <button style={btn()} onClick={props.onExportPng}>
-          PNG保存
-        </button>
-        <button style={btn()} onClick={props.onExportJson}>
-          JSON保存
-        </button>
-        <button style={btn()} onClick={() => fileInputRef?.click()}>
-          読込
-        </button>
-        <button
-          style={{
-            ...btn(props.showSvgModal),
-            ...(props.showSvgModal
-              ? {
-                  'background-color': '#3b82f6',
-                  color: '#ffffff',
-                  border: '1px solid #3b82f6',
-                }
-              : {}),
-          }}
-          onClick={props.onToggleSvgModal}
-        >
-          {'</>'} SVGコード
-        </button>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".svg,.json,image/svg+xml,application/json"
-          style={{ display: 'none' }}
-          onChange={props.onFileChange}
-        />
+          <select
+            value={props.presetType}
+            onChange={(e) => props.onChangePresetType(e.currentTarget.value as DiagramPresetType)}
+            style={{
+              ...getInputStyle(props.theme),
+              width: '108px',
+              'min-width': '108px',
+              'max-width': '108px',
+              'flex-shrink': 0,
+            }}
+            title="ダイアグラムテンプレート種別"
+          >
+            <option value="flowchart">フロー</option>
+            <option value="swimlane">レーン</option>
+            <option value="sequence">シーケンス</option>
+            <option value="mindmap">マインド</option>
+          </select>
+          <button
+            type="button"
+            onClick={() => props.onApplyPreset(props.presetType)}
+            style={btn()}
+            title="テンプレートをキャンバスに展開"
+          >
+            テンプレ挿入
+          </button>
+        </div>
       </div>
     </header>
   );
 }
+

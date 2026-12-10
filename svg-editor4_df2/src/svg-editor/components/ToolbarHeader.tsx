@@ -57,33 +57,6 @@ export default function ToolbarHeader(props: ToolbarHeaderProps) {
           'flex-wrap': 'wrap',
         }}
       >
-        <div style={{ display: 'flex', 'align-items': 'center', gap: '10px', 'flex-shrink': 0 }}>
-          <div
-            style={{
-              width: '30px',
-              height: '30px',
-              'border-radius': '8px',
-              background: 'linear-gradient(135deg, #3b82f6 0%, #6366f1 100%)',
-              display: 'flex',
-              'align-items': 'center',
-              'justify-content': 'center',
-              color: '#ffffff',
-              'font-weight': '800',
-              'font-size': '14px',
-              'box-shadow': '0 2px 6px rgba(59, 130, 246, 0.35)',
-            }}
-          >
-            D
-          </div>
-          <div>
-            <div style={{ 'font-size': '14px', 'font-weight': '700', 'line-height': '1.2' }}>
-              SVG &amp; Diagram Studio
-            </div>
-            <div style={{ 'font-size': '11px', color: props.theme.textMuted }}>
-              図形・スイムレーン・フローチャート作図エディタ
-            </div>
-          </div>
-        </div>
 
         {/* 入出力・テーマ・コード表示アクション */}
         <div
@@ -95,15 +68,6 @@ export default function ToolbarHeader(props: ToolbarHeaderProps) {
             'flex-shrink': 0,
           }}
         >
-          <button
-            type="button"
-            style={btn(props.darkMode)}
-            onClick={props.onToggleDarkMode}
-            title="ライト/ダークモード切り替え"
-          >
-            <span>{props.darkMode ? '☀' : '☾'}</span>
-            {props.darkMode ? 'ライト' : 'ダーク'}
-          </button>
           <button style={btn()} onClick={props.onExportSvg}>
             SVG保存
           </button>

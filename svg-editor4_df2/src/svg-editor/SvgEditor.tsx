@@ -43,7 +43,10 @@ import {
 import { createDiagramPreset } from './presets';
 import { generateSvgCode, parseJsonToShapes, parseSvgToShapes } from './serializer';
 import { getEditorTheme } from './styles';
+import AppHeader from './components/AppHeader';
 import ToolbarHeader from './components/ToolbarHeader';
+import Toolbar1 from './components/Toolbar1';
+import Toolbar2 from './components/Toolbar2';
 import SubToolbar from './components/SubToolbar';
 import CanvasStage from './components/CanvasStage';
 import InspectorPanel from './components/InspectorPanel';
@@ -1389,7 +1392,67 @@ export default function SvgEditor() {
         transition: 'background-color 0.18s ease, color 0.18s ease',
       }}
     >
-      <ToolbarHeader
+      <AppHeader
+        theme={theme()}
+        darkMode={darkMode()}
+        connectMode={connectMode()}
+        selectedIdsCount={selectedIds().length}
+        singleSelectedShape={singleSelectedShape()}
+        presetType={presetType()}
+        showSvgModal={showSvgModal()}
+        onAddShape={(type) => addShape(type)}
+        onToggleConnectMode={() => {
+          const next = !connectMode();
+          setConnectMode(next);
+          setConnectSourceId(null);
+          notify(
+            next
+              ? 'コネクタ接続モード: 始点となる要素をクリックしてください'
+              : 'コネクタ接続モードを終了しました'
+          );
+        }}
+        onConnectSelectedTwo={connectSelectedTwoShapes}
+        onAddConnectedNode={addConnectedNodeFromSelected}
+        onChangePresetType={setPresetType}
+        onApplyPreset={applyDiagramPreset}
+        onToggleDarkMode={toggleDarkMode}
+        onExportSvg={exportSvgFile}
+        onExportPng={exportPngFile}
+        onExportJson={exportJsonFile}
+        onFileChange={handleFileChange}
+        onToggleSvgModal={() => setShowSvgModal((v) => !v)}
+      />
+      <Toolbar1
+        theme={theme()}
+        darkMode={darkMode()}
+        connectMode={connectMode()}
+        selectedIdsCount={selectedIds().length}
+        singleSelectedShape={singleSelectedShape()}
+        presetType={presetType()}
+        showSvgModal={showSvgModal()}
+        onAddShape={(type) => addShape(type)}
+        onToggleConnectMode={() => {
+          const next = !connectMode();
+          setConnectMode(next);
+          setConnectSourceId(null);
+          notify(
+            next
+              ? 'コネクタ接続モード: 始点となる要素をクリックしてください'
+              : 'コネクタ接続モードを終了しました'
+          );
+        }}
+        onConnectSelectedTwo={connectSelectedTwoShapes}
+        onAddConnectedNode={addConnectedNodeFromSelected}
+        onChangePresetType={setPresetType}
+        onApplyPreset={applyDiagramPreset}
+        onToggleDarkMode={toggleDarkMode}
+        onExportSvg={exportSvgFile}
+        onExportPng={exportPngFile}
+        onExportJson={exportJsonFile}
+        onFileChange={handleFileChange}
+        onToggleSvgModal={() => setShowSvgModal((v) => !v)}
+      />
+      <Toolbar2
         theme={theme()}
         darkMode={darkMode()}
         connectMode={connectMode()}

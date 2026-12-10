@@ -1,15 +1,12 @@
 import { createSignal, For, Show, Switch, Match, onCleanup } from 'solid-js';
 
 // 図形データの型定義
-type ShapeType = 'rect' | 'ellipse' | 'diamond' | 'text' | 'line' | 'group';
+type ShapeType = 'rect' | 'ellipse' | 'diamond' | 'text' | 'line' | 'group' | 'lane';
 type ShapeBorderStyle = 'solid' | 'dashed' | 'dotted' | 'double';
 type FillType = 'solid' | 'gradient';
 type TextAlignType = 'start' | 'middle' | 'end';
-
-interface Point {
-  x: number;
-  y: number;
-}
+type DiagramPresetType = 'flowchart' | 'sequence' | 'mindmap' | 'swimlane';
+type AlignType = 'left' | 'centerX' | 'right' | 'top' | 'centerY' | 'bottom' | 'distH' | 'distV';
 
 interface Shape {
   id: string;
@@ -33,6 +30,17 @@ interface Shape {
   borderStyle?: ShapeBorderStyle;
   borderColor?: string;
   borderWidth?: number;
+  // 図形内ラベル（ノードテキスト）
+  label?: string;
+  labelColor?: string;
+  labelFontSize?: number;
+  labelFontWeight?: 'normal' | 'bold';
+  labelTextAlign?: TextAlignType;
+  autoFitLabel?: boolean;
+  // スイムレーン / コンテナ用
+  collapsed?: boolean;
+  expandedHeight?: number;
+  // テキスト図形・線分・グループ用
   text?: string;
   fontSize?: number;
   fontFamily?: string;
@@ -61,8 +69,14 @@ interface Connector {
   stroke: string;
   strokeWidth: number;
   opacity?: number;
-  /** ユーザーが中点ドラッグ等で編集した直交パス用の中間折れ点 */
-  waypoints?: Point[];
+  label?: string;
+  waypoint?: { x: number; y: number } | null;
+}
+
+interface HistorySnapshot {
+  shapes: Shape[];
+  connectors: Connector[];
+  canvasBg: string;
 }
 
 interface Bounds {
@@ -82,14 +96,7 @@ interface MarqueeBox {
 }
 
 type ResizeCorner = 'nw' | 'ne' | 'se' | 'sw';
-type DragMode =
-  | 'move'
-  | 'endpoint1'
-  | 'endpoint2'
-  | 'resize'
-  | 'marquee'
-  | 'connectorMidpoint'
-  | null;
+type DragMode = 'move' | 'endpoint1' | 'endpoint2' | 'resize' | 'marquee' | 'waypoint' | null;
 type OrderDirection = 'front' | 'forward' | 'backward' | 'back';
 
 interface ResizeSession {
@@ -97,20 +104,6 @@ interface ResizeSession {
   corner: ResizeCorner;
   initialBounds: Bounds;
   initialShape: Shape;
-}
-
-interface MidpointDragSession {
-  connectorId: string;
-  wpIndexA: number;
-  wpIndexB: number;
-  orientation: 'horizontal' | 'vertical';
-  startPointer: Point;
-}
-
-interface MidpointHandleInfo {
-  segmentIndex: number;
-  position: Point;
-  orientation: 'horizontal' | 'vertical';
 }
 
 interface EdgePointResult {
@@ -122,6 +115,7 @@ interface EdgePointResult {
 
 const CANVAS_WIDTH = 680;
 const CANVAS_HEIGHT = 460;
+const LANE_HEADER_HEIGHT = 32;
 const DEFAULT_LIGHT_CANVAS_BG = '#f8fafc';
 const DEFAULT_DARK_CANVAS_BG = '#0f172a';
 const DEFAULT_BORDER_COLOR = '#1e293b';
@@ -138,6 +132,7 @@ const MIN_SIZE = 10;
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 3;
 const ZOOM_STEP = 0.25;
+const MAX_HISTORY = 50;
 
 const COLOR_SWATCHES = [
   '#3b82f6',
@@ -218,6 +213,15 @@ const getDoubleLineMetrics = (borderWidth = DEFAULT_BORDER_WIDTH) => {
   return { subStrokeWidth, gap, inset };
 };
 
+const getEffectiveLabelFontSize = (s: Shape): number => {
+  const base = s.labelFontSize ?? 14;
+  if (!s.autoFitLabel || !s.label) return base;
+  const usableW = s.type === 'diamond' ? Math.max(24, s.width * 0.56) : Math.max(24, s.width - 20);
+  const charCount = Math.max(1, s.label.length);
+  const fitted = Math.floor(usableW / Math.max(0.55, charCount * 0.62));
+  return Math.max(9, Math.min(base, fitted));
+};
+
 export default function SvgEditor() {
   const [darkMode, setDarkMode] = createSignal<boolean>(false);
 
@@ -240,6 +244,12 @@ export default function SvgEditor() {
       shadowBlur: 8,
       shadowOffsetX: 0,
       shadowOffsetY: 4,
+      label: '開始 / 入力',
+      labelColor: '#ffffff',
+      labelFontSize: 15,
+      labelFontWeight: 'bold',
+      labelTextAlign: 'middle',
+      autoFitLabel: true,
     },
     {
       id: '2',
@@ -258,6 +268,12 @@ export default function SvgEditor() {
       shadowBlur: 8,
       shadowOffsetX: 0,
       shadowOffsetY: 4,
+      label: '処理ステップ',
+      labelColor: '#ffffff',
+      labelFontSize: 14,
+      labelFontWeight: 'bold',
+      labelTextAlign: 'middle',
+      autoFitLabel: true,
     },
     {
       id: '3',
@@ -278,6 +294,12 @@ export default function SvgEditor() {
       shadowBlur: 6,
       shadowOffsetX: 0,
       shadowOffsetY: 3,
+      label: '分岐判定?',
+      labelColor: '#ffffff',
+      labelFontSize: 14,
+      labelFontWeight: 'bold',
+      labelTextAlign: 'middle',
+      autoFitLabel: true,
     },
     {
       id: '4',
@@ -322,12 +344,17 @@ export default function SvgEditor() {
       stroke: '#64748b',
       strokeWidth: 2,
       opacity: 1,
-      waypoints: [],
+      label: '次へ',
+      waypoint: null,
     },
   ]);
 
+  const [undoStack, setUndoStack] = createSignal<HistorySnapshot[]>([]);
+  const [redoStack, setRedoStack] = createSignal<HistorySnapshot[]>([]);
+
   const [selectedIds, setSelectedIds] = createSignal<string[]>(['1']);
   const [selectedConnectorId, setSelectedConnectorId] = createSignal<string | null>(null);
+  const [editingShapeId, setEditingShapeId] = createSignal<string | null>(null);
   const [connectMode, setConnectMode] = createSignal<boolean>(false);
   const [connectSourceId, setConnectSourceId] = createSignal<string | null>(null);
 
@@ -341,17 +368,81 @@ export default function SvgEditor() {
 
   const [dragMode, setDragMode] = createSignal<DragMode>(null);
   const [activeEndpointId, setActiveEndpointId] = createSignal<string | null>(null);
+  const [activeWaypointConnId, setActiveWaypointConnId] = createSignal<string | null>(null);
   const [resizeSession, setResizeSession] = createSignal<ResizeSession | null>(null);
-  const [midpointSession, setMidpointSession] = createSignal<MidpointDragSession | null>(null);
   const [lastPointer, setLastPointer] = createSignal({ x: 0, y: 0 });
   const [marquee, setMarquee] = createSignal<MarqueeBox | null>(null);
+  const [didMutateInDrag, setDidMutateInDrag] = createSignal<boolean>(false);
 
   const [replaceOnImport, setReplaceOnImport] = createSignal(true);
   const [statusMessage, setStatusMessage] = createSignal<string>('');
   const [showSvgModal, setShowSvgModal] = createSignal<boolean>(false);
+  const [presetType, setPresetType] = createSignal<DiagramPresetType>('flowchart');
 
   let fileInputRef: HTMLInputElement | undefined;
   let svgRef: SVGSVGElement | undefined;
+
+  const cloneShapesDeep = (list: Shape[]): Shape[] =>
+    list.map((s) => ({
+      ...s,
+      children: s.children ? cloneShapesDeep(s.children) : undefined,
+    }));
+
+  const cloneConnectorsDeep = (list: Connector[]): Connector[] =>
+    list.map((c) => ({
+      ...c,
+      waypoint: c.waypoint ? { ...c.waypoint } : null,
+    }));
+
+  const pushHistory = () => {
+    const snap: HistorySnapshot = {
+      shapes: cloneShapesDeep(shapes()),
+      connectors: cloneConnectorsDeep(connectors()),
+      canvasBg: canvasBg(),
+    };
+    setUndoStack((prev) => [...prev.slice(-(MAX_HISTORY - 1)), snap]);
+    setRedoStack([]);
+  };
+
+  const undo = () => {
+    const stack = undoStack();
+    if (stack.length === 0) return;
+    const prevSnap = stack[stack.length - 1];
+    const currentSnap: HistorySnapshot = {
+      shapes: cloneShapesDeep(shapes()),
+      connectors: cloneConnectorsDeep(connectors()),
+      canvasBg: canvasBg(),
+    };
+    setUndoStack(stack.slice(0, -1));
+    setRedoStack((r) => [...r, currentSnap]);
+    setShapes(cloneShapesDeep(prevSnap.shapes));
+    setConnectors(cloneConnectorsDeep(prevSnap.connectors));
+    setCanvasBg(prevSnap.canvasBg);
+    setSelectedIds([]);
+    setSelectedConnectorId(null);
+    setEditingShapeId(null);
+    notify('操作を元に戻しました');
+  };
+
+  const redo = () => {
+    const stack = redoStack();
+    if (stack.length === 0) return;
+    const nextSnap = stack[stack.length - 1];
+    const currentSnap: HistorySnapshot = {
+      shapes: cloneShapesDeep(shapes()),
+      connectors: cloneConnectorsDeep(connectors()),
+      canvasBg: canvasBg(),
+    };
+    setRedoStack(stack.slice(0, -1));
+    setUndoStack((u) => [...u, currentSnap]);
+    setShapes(cloneShapesDeep(nextSnap.shapes));
+    setConnectors(cloneConnectorsDeep(nextSnap.connectors));
+    setCanvasBg(nextSnap.canvasBg);
+    setSelectedIds([]);
+    setSelectedConnectorId(null);
+    setEditingShapeId(null);
+    notify('操作をやり直しました');
+  };
 
   const toggleDarkMode = () => {
     const next = !darkMode();
@@ -365,7 +456,6 @@ export default function SvgEditor() {
     notify(next ? 'ダークモードに切り替えました' : 'ライトモードに切り替えました');
   };
 
-  // テーマカラーパレット
   const theme = () =>
     darkMode()
       ? {
@@ -510,6 +600,15 @@ export default function SvgEditor() {
         maxY: Math.max(...childBounds.map((b) => b.maxY)),
       };
     }
+    if (s.type === 'lane') {
+      const h = s.collapsed ? LANE_HEADER_HEIGHT : s.height;
+      return {
+        minX: s.x,
+        minY: s.y,
+        maxX: s.x + s.width,
+        maxY: s.y + h,
+      };
+    }
     return {
       minX: s.x,
       minY: s.y,
@@ -518,21 +617,129 @@ export default function SvgEditor() {
     };
   };
 
-  const getBoundsCenter = (b: Bounds): Point => ({
+  // 折りたたまれたスイムレーンに内包されている非レーン図形を判定
+  const hiddenShapeIdsByCollapsedLanes = (): Set<string> => {
+    const hidden = new Set<string>();
+    const allShapes = shapes();
+    const collapsedLanes = allShapes.filter((s) => s.type === 'lane' && s.collapsed);
+    if (collapsedLanes.length === 0) return hidden;
+
+    for (const lane of collapsedLanes) {
+      const fullH = lane.expandedHeight ?? Math.max(lane.height, 140);
+      const fullBounds: Bounds = {
+        minX: lane.x,
+        minY: lane.y,
+        maxX: lane.x + lane.width,
+        maxY: lane.y + fullH,
+      };
+      for (const s of allShapes) {
+        if (s.id === lane.id || s.type === 'lane') continue;
+        const b = getShapeBounds(s);
+        const cx = (b.minX + b.maxX) / 2;
+        const cy = (b.minY + b.maxY) / 2;
+        if (
+          cx >= fullBounds.minX &&
+          cx <= fullBounds.maxX &&
+          cy >= fullBounds.minY &&
+          cy <= fullBounds.maxY
+        ) {
+          hidden.add(s.id);
+        }
+      }
+    }
+    return hidden;
+  };
+
+  const getShapeArea = (s: Shape): number => {
+    const b = getShapeBounds(s);
+    return Math.max(1, (b.maxX - b.minX) * (b.maxY - b.minY));
+  };
+
+  const bringSmallShapesToFront = () => {
+    if (shapes().length < 2) return;
+    pushHistory();
+    setShapes((prev) =>
+      [...prev].sort((a, b) => {
+        if (a.type === 'lane' && b.type !== 'lane') return -1;
+        if (b.type === 'lane' && a.type !== 'lane') return 1;
+        return getShapeArea(b) - getShapeArea(a);
+      })
+    );
+    notify('スイムレーンを背面に、小さい図形を前面に整理しました');
+  };
+
+  // 複数選択図形の整列・等間隔配置
+  const alignSelectedShapes = (mode: AlignType) => {
+    const ids = selectedIds();
+    if (ids.length < 2) return;
+    const targetShapes = shapes().filter((s) => ids.includes(s.id));
+    if (targetShapes.length < 2) return;
+
+    pushHistory();
+    const entries = targetShapes.map((s) => ({ shape: s, bounds: getShapeBounds(s) }));
+    const groupMinX = Math.min(...entries.map((e) => e.bounds.minX));
+    const groupMaxX = Math.max(...entries.map((e) => e.bounds.maxX));
+    const groupMinY = Math.min(...entries.map((e) => e.bounds.minY));
+    const groupMaxY = Math.max(...entries.map((e) => e.bounds.maxY));
+    const groupCenterX = (groupMinX + groupMaxX) / 2;
+    const groupCenterY = (groupMinY + groupMaxY) / 2;
+
+    const deltaMap = new Map<string, { dx: number; dy: number }>();
+
+    if (mode === 'distH' && entries.length >= 3) {
+      const sorted = [...entries].sort((a, b) => a.bounds.minX - b.bounds.minX);
+      const totalWidth = sorted.reduce((acc, e) => acc + (e.bounds.maxX - e.bounds.minX), 0);
+      const span = groupMaxX - groupMinX;
+      const gap = (span - totalWidth) / (sorted.length - 1);
+      let cursor = groupMinX;
+      for (const item of sorted) {
+        deltaMap.set(item.shape.id, { dx: cursor - item.bounds.minX, dy: 0 });
+        cursor += (item.bounds.maxX - item.bounds.minX) + gap;
+      }
+    } else if (mode === 'distV' && entries.length >= 3) {
+      const sorted = [...entries].sort((a, b) => a.bounds.minY - b.bounds.minY);
+      const totalHeight = sorted.reduce((acc, e) => acc + (e.bounds.maxY - e.bounds.minY), 0);
+      const span = groupMaxY - groupMinY;
+      const gap = (span - totalHeight) / (sorted.length - 1);
+      let cursor = groupMinY;
+      for (const item of sorted) {
+        deltaMap.set(item.shape.id, { dx: 0, dy: cursor - item.bounds.minY });
+        cursor += (item.bounds.maxY - item.bounds.minY) + gap;
+      }
+    } else {
+      for (const { shape, bounds } of entries) {
+        const w = bounds.maxX - bounds.minX;
+        const h = bounds.maxY - bounds.minY;
+        let dx = 0;
+        let dy = 0;
+        if (mode === 'left') dx = groupMinX - bounds.minX;
+        if (mode === 'centerX') dx = groupCenterX - (bounds.minX + w / 2);
+        if (mode === 'right') dx = groupMaxX - bounds.maxX;
+        if (mode === 'top') dy = groupMinY - bounds.minY;
+        if (mode === 'centerY') dy = groupCenterY - (bounds.minY + h / 2);
+        if (mode === 'bottom') dy = groupMaxY - bounds.maxY;
+        deltaMap.set(shape.id, { dx, dy });
+      }
+    }
+
+    setShapes((prev) =>
+      prev.map((s) => {
+        const d = deltaMap.get(s.id);
+        return d ? translateShape(s, d.dx, d.dy) : s;
+      })
+    );
+    notify('選択要素を整列・配置しました');
+  };
+
+  const getBoundsCenter = (b: Bounds) => ({
     x: (b.minX + b.maxX) / 2,
     y: (b.minY + b.maxY) / 2,
   });
 
-  /** 矩形バウンディングボックスとの半直線交点 */
-  const getRectBoundsIntersection = (
-    bounds: Bounds,
-    targetX: number,
-    targetY: number,
-    padding = 0
-  ): EdgePointResult => {
+  const getRectEdgePointToward = (bounds: Bounds, targetX: number, targetY: number): EdgePointResult => {
     const center = getBoundsCenter(bounds);
-    const halfW = Math.max(1, (bounds.maxX - bounds.minX) / 2 + padding);
-    const halfH = Math.max(1, (bounds.maxY - bounds.minY) / 2 + padding);
+    const halfW = Math.max(1, (bounds.maxX - bounds.minX) / 2);
+    const halfH = Math.max(1, (bounds.maxY - bounds.minY) / 2);
     const dx = targetX - center.x;
     const dy = targetY - center.y;
 
@@ -540,218 +747,56 @@ export default function SvgEditor() {
       return { x: center.x + halfW, y: center.y, nx: 1, ny: 0 };
     }
 
-    const tx = Math.abs(dx) > 1e-6 ? halfW / Math.abs(dx) : Infinity;
-    const ty = Math.abs(dy) > 1e-6 ? halfH / Math.abs(dy) : Infinity;
+    const tx = Math.abs(dx) / halfW;
+    const ty = Math.abs(dy) / halfH;
 
-    if (tx <= ty) {
+    if (tx >= ty) {
       const signX = dx >= 0 ? 1 : -1;
+      const clampedY = Math.max(
+        bounds.minY,
+        Math.min(bounds.maxY, center.y + (dy / Math.max(1e-6, Math.abs(dx))) * halfW)
+      );
       return {
-        x: center.x + signX * halfW,
-        y: center.y + dy * tx,
+        x: signX > 0 ? bounds.maxX : bounds.minX,
+        y: clampedY,
         nx: signX,
         ny: 0,
       };
     } else {
       const signY = dy >= 0 ? 1 : -1;
+      const clampedX = Math.max(
+        bounds.minX,
+        Math.min(bounds.maxX, center.x + (dx / Math.max(1e-6, Math.abs(dy))) * halfH)
+      );
       return {
-        x: center.x + dx * ty,
-        y: center.y + signY * halfH,
+        x: clampedX,
+        y: signY > 0 ? bounds.maxY : bounds.minY,
         nx: 0,
         ny: signY,
       };
     }
   };
 
-  /**
-   * 図形タイプ別（矩形・角丸矩形・楕円・ひし形・線分・グループ・テキスト）の外周交点と法線を算出
-   */
-  const getShapeEdgePointToward = (
-    shape: Shape,
-    targetX: number,
-    targetY: number
-  ): EdgePointResult => {
-    const bounds = getShapeBounds(shape);
-    const center = getBoundsCenter(bounds);
-    const borderW = shape.borderEnabled ? Math.max(1, shape.borderWidth ?? DEFAULT_BORDER_WIDTH) : 0;
-    const strokePadding =
-      shape.borderEnabled && shape.borderStyle === 'double'
-        ? getDoubleLineMetrics(borderW).subStrokeWidth / 2
-        : borderW / 2;
-
-    const dx = targetX - center.x;
-    const dy = targetY - center.y;
-
-    if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) {
-      return { x: bounds.maxX + strokePadding, y: center.y, nx: 1, ny: 0 };
-    }
-
-    // 楕円: 中心からの半直線と楕円 (x/rx)^2 + (y/ry)^2 = 1 の交点
-    if (shape.type === 'ellipse') {
-      const rx = Math.max(1, shape.width / 2 + strokePadding);
-      const ry = Math.max(1, shape.height / 2 + strokePadding);
-      const k = 1 / Math.hypot(dx / rx, dy / ry);
-      const hitX = dx * k;
-      const hitY = dy * k;
-      // 楕円外向き法線ベクトル (hitX / rx^2, hitY / ry^2) を正規化
-      const rawNx = hitX / (rx * rx);
-      const rawNy = hitY / (ry * ry);
-      const nLen = Math.hypot(rawNx, rawNy) || 1;
-      return {
-        x: center.x + hitX,
-        y: center.y + hitY,
-        nx: rawNx / nLen,
-        ny: rawNy / nLen,
-      };
-    }
-
-    // ひし形: |x/rx| + |y/ry| = 1 の交点
-    if (shape.type === 'diamond') {
-      const rx = Math.max(1, shape.width / 2 + strokePadding);
-      const ry = Math.max(1, shape.height / 2 + strokePadding);
-      const k = 1 / (Math.abs(dx) / rx + Math.abs(dy) / ry);
-      const hitX = dx * k;
-      const hitY = dy * k;
-      const sx = dx >= 0 ? 1 : -1;
-      const sy = dy >= 0 ? 1 : -1;
-      const rawNx = sx / rx;
-      const rawNy = sy / ry;
-      const nLen = Math.hypot(rawNx, rawNy) || 1;
-      return {
-        x: center.x + hitX,
-        y: center.y + hitY,
-        nx: rawNx / nLen,
-        ny: rawNy / nLen,
-      };
-    }
-
-    // 長方形（角丸考慮）
-    if (shape.type === 'rect') {
-      const halfW = Math.max(1, shape.width / 2 + strokePadding);
-      const halfH = Math.max(1, shape.height / 2 + strokePadding);
-      const rectHit = getRectBoundsIntersection(bounds, targetX, targetY, strokePadding);
-      const r = Math.min(
-        Math.max(0, (shape.cornerRadius ?? 0) + strokePadding * 0.5),
-        halfW,
-        halfH
-      );
-
-      if (r > 0.5) {
-        const relX = rectHit.x - center.x;
-        const relY = rectHit.y - center.y;
-        const innerW = halfW - r;
-        const innerH = halfH - r;
-
-        // 四隅の角丸円弧領域に入っている場合、円弧との交点に補正
-        if (Math.abs(relX) > innerW && Math.abs(relY) > innerH) {
-          const cx = Math.sign(relX) * innerW;
-          const cy = Math.sign(relY) * innerH;
-          // 半直線 P(t) = (t*dx, t*dy) と円 (x - cx)^2 + (y - cy)^2 = r^2 の交点
-          const a = dx * dx + dy * dy;
-          const b = -2 * (dx * cx + dy * cy);
-          const c = cx * cx + cy * cy - r * r;
-          const disc = b * b - 4 * a * c;
-          if (disc >= 0 && a > 1e-8) {
-            const t = (-b + Math.sqrt(disc)) / (2 * a);
-            const arcX = dx * t;
-            const arcY = dy * t;
-            const nLen = Math.hypot(arcX - cx, arcY - cy) || 1;
-            return {
-              x: center.x + arcX,
-              y: center.y + arcY,
-              nx: (arcX - cx) / nLen,
-              ny: (arcY - cy) / nLen,
-            };
-          }
-        }
-      }
-
-      return rectHit;
-    }
-
-    // 線分・テキスト・グループはバウンディングボックス外周と交差
-    return getRectBoundsIntersection(bounds, targetX, targetY, strokePadding);
-  };
-
-  /** 手動 waypoints が空のときの初期直交中間点を生成 */
-  const computeDefaultOrthogonalWaypoints = (
-    fromBounds: Bounds,
-    toBounds: Bounds,
-    startPt: Point,
-    endPt: Point,
-    startNx: number,
-    startNy: number,
-    endNx: number,
-    endNy: number
-  ): Point[] => {
-    const fromCenter = getBoundsCenter(fromBounds);
-    const toCenter = getBoundsCenter(toBounds);
-    const dx = toCenter.x - fromCenter.x;
-    const dy = toCenter.y - fromCenter.y;
-
-    if (Math.abs(startNx) > 0 && Math.abs(endNx) > 0) {
-      const midX = (startPt.x + endPt.x) / 2;
-      return [
-        { x: midX, y: startPt.y },
-        { x: midX, y: endPt.y },
-      ];
-    }
-    if (Math.abs(startNy) > 0 && Math.abs(endNy) > 0) {
-      const midY = (startPt.y + endPt.y) / 2;
-      return [
-        { x: startPt.x, y: midY },
-        { x: endPt.x, y: midY },
-      ];
-    }
-    if (Math.abs(dx) >= Math.abs(dy)) {
-      const midX = (startPt.x + endPt.x) / 2;
-      return [
-        { x: midX, y: startPt.y },
-        { x: midX, y: endPt.y },
-      ];
-    }
-    const midY = (startPt.y + endPt.y) / 2;
-    return [
-      { x: startPt.x, y: midY },
-      { x: endPt.x, y: midY },
-    ];
-  };
-
-  /** 一直線上の冗長折れ点や近接重複点をクリーンアップ */
-  const simplifyOrthogonalWaypoints = (
-    pStart: Point,
-    waypoints: Point[],
-    pEnd: Point,
-    tolerance = 2
-  ): Point[] => {
-    const full = [pStart, ...waypoints, pEnd];
-    const deduped: Point[] = [full[0]];
-    for (let i = 1; i < full.length; i++) {
-      const prev = deduped[deduped.length - 1];
-      if (Math.hypot(full[i].x - prev.x, full[i].y - prev.y) > tolerance) {
-        deduped.push(full[i]);
-      }
-    }
-
-    const cleaned: Point[] = [deduped[0]];
-    for (let i = 1; i < deduped.length - 1; i++) {
-      const prev = cleaned[cleaned.length - 1];
-      const curr = deduped[i];
-      const next = deduped[i + 1];
-
-      const isCollinearX =
-        Math.abs(prev.x - curr.x) <= tolerance && Math.abs(curr.x - next.x) <= tolerance;
-      const isCollinearY =
-        Math.abs(prev.y - curr.y) <= tolerance && Math.abs(curr.y - next.y) <= tolerance;
-
-      if (!isCollinearX && !isCollinearY) {
-        cleaned.push(curr);
-      }
-    }
-    cleaned.push(deduped[deduped.length - 1]);
-    return cleaned.slice(1, -1);
+  // 同一ペアのコネクタに対する平行オフセット値を算出
+  const getParallelOffsetForConnector = (conn: Connector): number => {
+    const keyA = conn.fromId < conn.toId ? conn.fromId : conn.toId;
+    const keyB = conn.fromId < conn.toId ? conn.toId : conn.fromId;
+    const siblings = connectors().filter((c) => {
+      const cA = c.fromId < c.toId ? c.fromId : c.toId;
+      const cB = c.fromId < c.toId ? c.toId : c.fromId;
+      return cA === keyA && cB === keyB;
+    });
+    if (siblings.length <= 1) return 0;
+    const idx = siblings.findIndex((c) => c.id === conn.id);
+    const centeredIdx = idx - (siblings.length - 1) / 2;
+    const sign = conn.fromId < conn.toId ? 1 : -1;
+    return centeredIdx * 24 * sign;
   };
 
   const computeConnectorGeometry = (conn: Connector) => {
+    const hiddenSet = hiddenShapeIdsByCollapsedLanes();
+    if (hiddenSet.has(conn.fromId) || hiddenSet.has(conn.toId)) return null;
+
     const currentShapes = shapes();
     const fromShape = currentShapes.find((s) => s.id === conn.fromId);
     const toShape = currentShapes.find((s) => s.id === conn.toId);
@@ -762,6 +807,9 @@ export default function SvgEditor() {
     const fromCenter = getBoundsCenter(fromBounds);
     const toCenter = getBoundsCenter(toBounds);
 
+    const aimFrom = conn.waypoint ?? toCenter;
+    const aimTo = conn.waypoint ?? fromCenter;
+
     let startX = fromCenter.x;
     let startY = fromCenter.y;
     let endX = toCenter.x;
@@ -771,152 +819,130 @@ export default function SvgEditor() {
     let endNx = 0;
     let endNy = 0;
 
+    if (conn.anchorMode === 'edge') {
+      const p1 = getRectEdgePointToward(fromBounds, aimFrom.x, aimFrom.y);
+      const p2 = getRectEdgePointToward(toBounds, aimTo.x, aimTo.y);
+      startX = p1.x;
+      startY = p1.y;
+      startNx = p1.nx;
+      startNy = p1.ny;
+      endX = p2.x;
+      endY = p2.y;
+      endNx = p2.nx;
+      endNy = p2.ny;
+    }
+
+    const parallelOffset = conn.waypoint ? 0 : getParallelOffsetForConnector(conn);
+    const lineDx = endX - startX;
+    const lineDy = endY - startY;
+    const lineLen = Math.max(1, Math.hypot(lineDx, lineDy));
+    const perpX = (-lineDy / lineLen) * parallelOffset;
+    const perpY = (lineDx / lineLen) * parallelOffset;
+
+    if (parallelOffset !== 0) {
+      startX += perpX * 0.45;
+      startY += perpY * 0.45;
+      endX += perpX * 0.45;
+      endY += perpY * 0.45;
+    }
+
     let pathD = '';
     let startTipAngleRad = Math.atan2(startY - endY, startX - endX);
     let endTipAngleRad = Math.atan2(endY - startY, endX - startX);
-    let resolvedPoints: Point[] = [];
-    let midpoints: MidpointHandleInfo[] = [];
+    let handleX = (startX + endX) / 2 + perpX;
+    let handleY = (startY + endY) / 2 + perpY;
 
-    if (conn.lineType === 'straight') {
-      if (conn.anchorMode === 'edge') {
-        const p1 = getShapeEdgePointToward(fromShape, toCenter.x, toCenter.y);
-        const p2 = getShapeEdgePointToward(toShape, fromCenter.x, fromCenter.y);
-        startX = p1.x;
-        startY = p1.y;
-        endX = p2.x;
-        endY = p2.y;
+    if (conn.waypoint) {
+      const wx = conn.waypoint.x;
+      const wy = conn.waypoint.y;
+      handleX = wx;
+      handleY = wy;
+
+      if (conn.lineType === 'straight') {
+        pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} L ${fmtNum(wx)} ${fmtNum(wy)} L ${fmtNum(endX)} ${fmtNum(endY)}`;
+        startTipAngleRad = Math.atan2(startY - wy, startX - wx);
+        endTipAngleRad = Math.atan2(endY - wy, endX - wx);
+      } else if (conn.lineType === 'orthogonal') {
+        pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} L ${fmtNum(wx)} ${fmtNum(startY)} L ${fmtNum(wx)} ${fmtNum(wy)} L ${fmtNum(wx)} ${fmtNum(endY)} L ${fmtNum(endX)} ${fmtNum(endY)}`;
+        startTipAngleRad = Math.atan2(0, startX - wx);
+        endTipAngleRad = Math.atan2(0, endX - wx);
+      } else {
+        pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} Q ${fmtNum(wx)} ${fmtNum(wy)}, ${fmtNum(endX)} ${fmtNum(endY)}`;
+        startTipAngleRad = Math.atan2(startY - wy, startX - wx);
+        endTipAngleRad = Math.atan2(endY - wy, endX - wx);
       }
-      resolvedPoints = [
-        { x: startX, y: startY },
-        { x: endX, y: endY },
-      ];
-      pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} L ${fmtNum(endX)} ${fmtNum(endY)}`;
-      startTipAngleRad = Math.atan2(startY - endY, startX - endX);
-      endTipAngleRad = Math.atan2(endY - startY, endX - startX);
+    } else if (conn.lineType === 'straight') {
+      if (parallelOffset !== 0) {
+        pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} Q ${fmtNum(handleX)} ${fmtNum(handleY)}, ${fmtNum(endX)} ${fmtNum(endY)}`;
+        startTipAngleRad = Math.atan2(startY - handleY, startX - handleX);
+        endTipAngleRad = Math.atan2(endY - handleY, endX - handleX);
+      } else {
+        pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} L ${fmtNum(endX)} ${fmtNum(endY)}`;
+        startTipAngleRad = Math.atan2(startY - endY, startX - endX);
+        endTipAngleRad = Math.atan2(endY - startY, endX - startX);
+      }
     } else if (conn.lineType === 'curve') {
-      if (conn.anchorMode === 'edge') {
-        const p1 = getShapeEdgePointToward(fromShape, toCenter.x, toCenter.y);
-        const p2 = getShapeEdgePointToward(toShape, fromCenter.x, fromCenter.y);
-        startX = p1.x;
-        startY = p1.y;
-        startNx = p1.nx;
-        startNy = p1.ny;
-        endX = p2.x;
-        endY = p2.y;
-        endNx = p2.nx;
-        endNy = p2.ny;
-      }
-
       const dist = Math.hypot(endX - startX, endY - startY);
       const curveOffset = Math.max(30, Math.min(120, dist * 0.4));
 
       const c1x =
-        conn.anchorMode === 'edge'
+        (conn.anchorMode === 'edge'
           ? startX + startNx * curveOffset
-          : startX + (endX - startX) * 0.35;
+          : startX + (endX - startX) * 0.35) + perpX;
       const c1y =
-        conn.anchorMode === 'edge'
+        (conn.anchorMode === 'edge'
           ? startY + startNy * curveOffset
-          : startY - 30;
+          : startY - 30) + perpY;
 
       const c2x =
-        conn.anchorMode === 'edge'
+        (conn.anchorMode === 'edge'
           ? endX + endNx * curveOffset
-          : startX + (endX - startX) * 0.65;
+          : startX + (endX - startX) * 0.65) + perpX;
       const c2y =
-        conn.anchorMode === 'edge'
+        (conn.anchorMode === 'edge'
           ? endY + endNy * curveOffset
-          : endY - 30;
+          : endY - 30) + perpY;
 
-      resolvedPoints = [
-        { x: startX, y: startY },
-        { x: endX, y: endY },
-      ];
       pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} C ${fmtNum(c1x)} ${fmtNum(c1y)}, ${fmtNum(c2x)} ${fmtNum(c2y)}, ${fmtNum(endX)} ${fmtNum(endY)}`;
       startTipAngleRad = Math.atan2(startY - c1y, startX - c1x);
       endTipAngleRad = Math.atan2(endY - c2y, endX - c2x);
+      handleX = 0.125 * startX + 0.375 * c1x + 0.375 * c2x + 0.125 * endX;
+      handleY = 0.125 * startY + 0.375 * c1y + 0.375 * c2y + 0.125 * endY;
     } else {
-      // --- orthogonal（カギ型・直交） ---
-      const manualWaypoints = conn.waypoints ?? [];
-
-      if (manualWaypoints.length > 0) {
-        // 手動折れ点がある場合：最初/最後の折れ点方向へ向かうレイで外周交点を算出
-        const firstWp = manualWaypoints[0];
-        const lastWp = manualWaypoints[manualWaypoints.length - 1];
-
-        if (conn.anchorMode === 'edge') {
-          const p1 = getShapeEdgePointToward(fromShape, firstWp.x, firstWp.y);
-          const p2 = getShapeEdgePointToward(toShape, lastWp.x, lastWp.y);
-          startX = p1.x;
-          startY = p1.y;
-          endX = p2.x;
-          endY = p2.y;
+      const midX = (startX + endX) / 2 + parallelOffset * 0.6;
+      if (conn.anchorMode === 'edge') {
+        if (Math.abs(startNx) > 0 && Math.abs(endNx) > 0) {
+          pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} L ${fmtNum(midX)} ${fmtNum(startY)} L ${fmtNum(midX)} ${fmtNum(endY)} L ${fmtNum(endX)} ${fmtNum(endY)}`;
+          startTipAngleRad = Math.atan2(0, startX - midX);
+          endTipAngleRad = Math.atan2(0, endX - midX);
+          handleX = midX;
+          handleY = (startY + endY) / 2;
+        } else if (Math.abs(startNy) > 0 && Math.abs(endNy) > 0) {
+          const midY = (startY + endY) / 2 + parallelOffset * 0.6;
+          pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} L ${fmtNum(startX)} ${fmtNum(midY)} L ${fmtNum(endX)} ${fmtNum(midY)} L ${fmtNum(endX)} ${fmtNum(endY)}`;
+          startTipAngleRad = Math.atan2(startY - midY, 0);
+          endTipAngleRad = Math.atan2(endY - midY, 0);
+          handleX = (startX + endX) / 2;
+          handleY = midY;
+        } else {
+          pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} L ${fmtNum(endX)} ${fmtNum(startY)} L ${fmtNum(endX)} ${fmtNum(endY)}`;
+          startTipAngleRad = Math.atan2(0, startX - endX);
+          if (Math.abs(startX - endX) < 1e-4) {
+            startTipAngleRad = Math.atan2(startY - endY, 0);
+          }
+          endTipAngleRad = Math.atan2(endY - startY, 0);
+          if (Math.abs(endY - startY) < 1e-4) {
+            endTipAngleRad = Math.atan2(0, endX - startX);
+          }
+          handleX = endX;
+          handleY = startY;
         }
-
-        resolvedPoints = [{ x: startX, y: startY }, ...manualWaypoints, { x: endX, y: endY }];
       } else {
-        // 自動ルーティング：まず相手中心方向で外周交点を求め、中間折れ点を生成してから外周交点を再フィット
-        if (conn.anchorMode === 'edge') {
-          const initP1 = getShapeEdgePointToward(fromShape, toCenter.x, toCenter.y);
-          const initP2 = getShapeEdgePointToward(toShape, fromCenter.x, fromCenter.y);
-          startX = initP1.x;
-          startY = initP1.y;
-          startNx = initP1.nx;
-          startNy = initP1.ny;
-          endX = initP2.x;
-          endY = initP2.y;
-          endNx = initP2.nx;
-          endNy = initP2.ny;
-        }
-
-        const autoWps = computeDefaultOrthogonalWaypoints(
-          fromBounds,
-          toBounds,
-          { x: startX, y: startY },
-          { x: endX, y: endY },
-          startNx,
-          startNy,
-          endNx,
-          endNy
-        );
-
-        if (conn.anchorMode === 'edge' && autoWps.length > 0) {
-          const p1 = getShapeEdgePointToward(fromShape, autoWps[0].x, autoWps[0].y);
-          const p2 = getShapeEdgePointToward(
-            toShape,
-            autoWps[autoWps.length - 1].x,
-            autoWps[autoWps.length - 1].y
-          );
-          startX = p1.x;
-          startY = p1.y;
-          endX = p2.x;
-          endY = p2.y;
-        }
-
-        resolvedPoints = [{ x: startX, y: startY }, ...autoWps, { x: endX, y: endY }];
-      }
-
-      pathD = resolvedPoints
-        .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${fmtNum(pt.x)} ${fmtNum(pt.y)}`)
-        .join(' ');
-
-      const p1Next = resolvedPoints[1] ?? { x: endX, y: endY };
-      const pEndPrev = resolvedPoints[resolvedPoints.length - 2] ?? { x: startX, y: startY };
-      startTipAngleRad = Math.atan2(startY - p1Next.y, startX - p1Next.x);
-      endTipAngleRad = Math.atan2(endY - pEndPrev.y, endX - pEndPrev.x);
-
-      // セグメント長が十分な箇所に中点ハンドルを配置
-      for (let i = 0; i < resolvedPoints.length - 1; i++) {
-        const a = resolvedPoints[i];
-        const b = resolvedPoints[i + 1];
-        const segLen = Math.hypot(b.x - a.x, b.y - a.y);
-        if (segLen < 22) continue;
-        const isHorizontal = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y);
-        midpoints.push({
-          segmentIndex: i,
-          position: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
-          orientation: isHorizontal ? 'horizontal' : 'vertical',
-        });
+        pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} L ${fmtNum(midX)} ${fmtNum(startY)} L ${fmtNum(midX)} ${fmtNum(endY)} L ${fmtNum(endX)} ${fmtNum(endY)}`;
+        startTipAngleRad = Math.atan2(0, startX - midX);
+        endTipAngleRad = Math.atan2(0, endX - midX);
+        handleX = midX;
+        handleY = (startY + endY) / 2;
       }
     }
 
@@ -930,9 +956,9 @@ export default function SvgEditor() {
       startY,
       endX,
       endY,
+      midX: handleX,
+      midY: handleY,
       pathD,
-      resolvedPoints,
-      midpoints,
       startTipAngleDeg: (startTipAngleRad * 180) / Math.PI,
       endTipAngleDeg: (endTipAngleRad * 180) / Math.PI,
       effectiveStartEndType,
@@ -940,76 +966,12 @@ export default function SvgEditor() {
     };
   };
 
-  /** 中点ハンドル押下：クランク用2頂点を挿入してドラッグ開始 */
-  const handleConnectorMidpointDown = (
-    e: PointerEvent,
-    conn: Connector,
-    segmentIndex: number,
-    orientation: 'horizontal' | 'vertical'
-  ) => {
-    e.stopPropagation();
-    if (e.button !== 0) return;
-
-    const geom = computeConnectorGeometry(conn);
-    if (!geom) return;
-
-    svgRef?.setPointerCapture(e.pointerId);
-    setSelectedIds([]);
-    setSelectedConnectorId(conn.id);
-
-    const resolved = geom.resolvedPoints;
-    const baseWaypoints: Point[] =
-      conn.waypoints && conn.waypoints.length > 0
-        ? conn.waypoints.map((p) => ({ ...p }))
-        : resolved.slice(1, -1).map((p) => ({ ...p }));
-
-    const a = resolved[segmentIndex];
-    const b = resolved[segmentIndex + 1];
-    if (!a || !b) return;
-
-    const step = Math.max(snapEnabled() ? gridSize() * 2 : 24, 16);
-    let wpA: Point;
-    let wpB: Point;
-
-    if (orientation === 'horizontal') {
-      const midX = snapVal((a.x + b.x) / 2);
-      const half = Math.min(step / 2, Math.abs(b.x - a.x) * 0.35);
-      const dir = b.x >= a.x ? 1 : -1;
-      wpA = { x: midX - dir * half, y: a.y };
-      wpB = { x: midX + dir * half, y: b.y };
-    } else {
-      const midY = snapVal((a.y + b.y) / 2);
-      const half = Math.min(step / 2, Math.abs(b.y - a.y) * 0.35);
-      const dir = b.y >= a.y ? 1 : -1;
-      wpA = { x: a.x, y: midY - dir * half };
-      wpB = { x: b.x, y: midY + dir * half };
-    }
-
-    const insertAt = Math.min(Math.max(segmentIndex, 0), baseWaypoints.length);
-    baseWaypoints.splice(insertAt, 0, wpA, wpB);
-
-    updateConnector(conn.id, { waypoints: baseWaypoints });
-    setMidpointSession({
-      connectorId: conn.id,
-      wpIndexA: insertAt,
-      wpIndexB: insertAt + 1,
-      orientation,
-      startPointer: toSvgCoords(e.clientX, e.clientY),
-    });
-    setDragMode('connectorMidpoint');
-  };
-
-  /** 手動編集済み直交コネクタの waypoints をリセットして自動ルートに戻す */
-  const resetConnectorWaypoints = (id: string) => {
-    updateConnector(id, { waypoints: [] });
-    notify('コネクタの折れ点を自動ルートにリセットしました');
-  };
-
-  const createConnector = (fromId: string, toId: string) => {
+  const createConnector = (fromId: string, toId: string, label = '') => {
     if (fromId === toId) {
       notify('同じ要素同士は接続できません');
       return;
     }
+    pushHistory();
     const newConn: Connector = {
       id: crypto.randomUUID(),
       fromId,
@@ -1021,7 +983,8 @@ export default function SvgEditor() {
       stroke: '#64748b',
       strokeWidth: 2,
       opacity: 1,
-      waypoints: [],
+      label,
+      waypoint: null,
     };
     setConnectors((prev) => [...prev, newConn]);
     setSelectedConnectorId(newConn.id);
@@ -1035,7 +998,8 @@ export default function SvgEditor() {
     createConnector(ids[0], ids[1]);
   };
 
-  const updateConnector = (id: string, updates: Partial<Connector>) => {
+  const updateConnector = (id: string, updates: Partial<Connector>, recordHistory = false) => {
+    if (recordHistory) pushHistory();
     setConnectors((prev) =>
       prev.map((c) => {
         if (c.id !== id) return c;
@@ -1050,6 +1014,7 @@ export default function SvgEditor() {
   };
 
   const removeConnector = (id: string) => {
+    pushHistory();
     setConnectors((prev) => prev.filter((c) => c.id !== id));
     if (selectedConnectorId() === id) {
       setSelectedConnectorId(null);
@@ -1087,32 +1052,6 @@ export default function SvgEditor() {
       x: s.x + dx,
       y: s.y + dy,
     };
-  };
-
-  /** 図形移動時、手動折れ点を持つ直交コネクタの端側折れ点を追従させる */
-  const shiftConnectedWaypointsOnMove = (movedIds: Set<string>, dx: number, dy: number) => {
-    if (dx === 0 && dy === 0) return;
-    setConnectors((prev) =>
-      prev.map((c) => {
-        if (c.lineType !== 'orthogonal' || !c.waypoints || c.waypoints.length === 0) return c;
-        const fromMoved = movedIds.has(c.fromId);
-        const toMoved = movedIds.has(c.toId);
-        if (!fromMoved && !toMoved) return c;
-
-        const wps = c.waypoints.map((p) => ({ ...p }));
-        if (fromMoved && toMoved) {
-          return { ...c, waypoints: wps.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
-        }
-        if (fromMoved) {
-          wps[0] = { x: wps[0].x + dx, y: wps[0].y + dy };
-        }
-        if (toMoved) {
-          const lastIdx = wps.length - 1;
-          wps[lastIdx] = { x: wps[lastIdx].x + dx, y: wps[lastIdx].y + dy };
-        }
-        return { ...c, waypoints: wps };
-      })
-    );
   };
 
   const scaleShapeToBounds = (s: Shape, origBounds: Bounds, nextBounds: Bounds): Shape => {
@@ -1175,12 +1114,15 @@ export default function SvgEditor() {
     const newMinY = mapY(s.y);
     const newMaxX = mapX(s.x + s.width);
     const newMaxY = mapY(s.y + s.height);
+    const nextWVal = Math.max(1, newMaxX - newMinX);
+    const nextHVal = Math.max(1, newMaxY - newMinY);
     return {
       ...s,
       x: newMinX,
       y: newMinY,
-      width: Math.max(1, newMaxX - newMinX),
-      height: Math.max(1, newMaxY - newMinY),
+      width: nextWVal,
+      height: nextHVal,
+      expandedHeight: s.type === 'lane' && !s.collapsed ? nextHVal : s.expandedHeight,
     };
   };
 
@@ -1237,6 +1179,7 @@ export default function SvgEditor() {
     const source = clipboardShapes();
     if (source.length === 0) return;
 
+    pushHistory();
     const nextCount = pasteCount() + 1;
     setPasteCount(nextCount);
 
@@ -1262,6 +1205,21 @@ export default function SvgEditor() {
       return;
     }
 
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) {
+        redo();
+      } else {
+        undo();
+      }
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
+      e.preventDefault();
+      redo();
+      return;
+    }
+
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c') {
       if (selectedIds().length > 0) {
         e.preventDefault();
@@ -1283,12 +1241,42 @@ export default function SvgEditor() {
   window.addEventListener('keydown', handleKeyDown);
   onCleanup(() => window.removeEventListener('keydown', handleKeyDown));
 
-  const addShape = (type: Exclude<ShapeType, 'group'>) => {
+  const addShape = (type: Exclude<ShapeType, 'group'>, customLabel?: string) => {
+    pushHistory();
     const baseX = snapVal(120 + Math.round(Math.random() * 80));
     const baseY = snapVal(100 + Math.round(Math.random() * 80));
     const id = crypto.randomUUID();
 
     let newShape: Shape;
+    if (type === 'lane') {
+      newShape = {
+        id,
+        type: 'lane',
+        x: 40,
+        y: snapVal(40 + Math.round(Math.random() * 60)),
+        width: 580,
+        height: 150,
+        expandedHeight: 150,
+        collapsed: false,
+        fill: '#3b82f6',
+        opacity: 1,
+        cornerRadius: 10,
+        borderEnabled: true,
+        borderStyle: 'solid',
+        borderColor: '#3b82f6',
+        borderWidth: 1.5,
+        label: customLabel ?? 'スイムレーン / 担当領域',
+        labelColor: '#ffffff',
+        labelFontSize: 13,
+        labelFontWeight: 'bold',
+      };
+      setShapes((prev) => [newShape, ...prev]);
+      setSelectedIds([newShape.id]);
+      setSelectedConnectorId(null);
+      notify('スイムレーンを追加しました');
+      return;
+    }
+
     if (type === 'text') {
       newShape = {
         id,
@@ -1303,7 +1291,7 @@ export default function SvgEditor() {
         borderStyle: DEFAULT_BORDER_STYLE,
         borderColor: DEFAULT_BORDER_COLOR,
         borderWidth: DEFAULT_BORDER_WIDTH,
-        text: '新規テキスト',
+        text: customLabel || '新規テキスト',
         fontSize: 24,
         fontFamily: 'sans-serif',
         fontWeight: 'normal',
@@ -1331,7 +1319,7 @@ export default function SvgEditor() {
         x: baseX,
         y: baseY,
         width: snapVal(150) || 150,
-        height: snapVal(90) || 90,
+        height: snapVal(86) || 86,
         fill: '#10b981',
         fillType: 'solid',
         gradientEndColor: DEFAULT_GRADIENT_END,
@@ -1342,6 +1330,12 @@ export default function SvgEditor() {
         borderStyle: DEFAULT_BORDER_STYLE,
         borderColor: DEFAULT_BORDER_COLOR,
         borderWidth: DEFAULT_BORDER_WIDTH,
+        label: customLabel ?? 'ステップ',
+        labelColor: '#ffffff',
+        labelFontSize: 14,
+        labelFontWeight: 'bold',
+        labelTextAlign: 'middle',
+        autoFitLabel: true,
       };
     } else if (type === 'diamond') {
       newShape = {
@@ -1360,6 +1354,12 @@ export default function SvgEditor() {
         borderStyle: DEFAULT_BORDER_STYLE,
         borderColor: DEFAULT_BORDER_COLOR,
         borderWidth: DEFAULT_BORDER_WIDTH,
+        label: customLabel ?? '条件分岐',
+        labelColor: '#ffffff',
+        labelFontSize: 14,
+        labelFontWeight: 'bold',
+        labelTextAlign: 'middle',
+        autoFitLabel: true,
       };
     } else {
       newShape = {
@@ -1378,6 +1378,12 @@ export default function SvgEditor() {
         borderStyle: DEFAULT_BORDER_STYLE,
         borderColor: DEFAULT_BORDER_COLOR,
         borderWidth: DEFAULT_BORDER_WIDTH,
+        label: customLabel ?? 'ノード',
+        labelColor: '#ffffff',
+        labelFontSize: 14,
+        labelFontWeight: 'bold',
+        labelTextAlign: 'middle',
+        autoFitLabel: true,
       };
     }
 
@@ -1386,10 +1392,565 @@ export default function SvgEditor() {
     setSelectedConnectorId(null);
   };
 
-  const updateShape = (id: string, updates: Partial<Shape>) => {
+  // スイムレーン折りたたみ切り替え
+  const toggleLaneCollapse = (laneId: string) => {
+    const target = shapes().find((s) => s.id === laneId && s.type === 'lane');
+    if (!target) return;
+    pushHistory();
+    const nextCollapsed = !target.collapsed;
+    setShapes((prev) =>
+      prev.map((s) => {
+        if (s.id !== laneId) return s;
+        if (nextCollapsed) {
+          return {
+            ...s,
+            collapsed: true,
+            expandedHeight: s.height > LANE_HEADER_HEIGHT ? s.height : s.expandedHeight ?? 150,
+            height: LANE_HEADER_HEIGHT,
+          };
+        } else {
+          return {
+            ...s,
+            collapsed: false,
+            height: s.expandedHeight ?? 150,
+          };
+        }
+      })
+    );
+    notify(nextCollapsed ? 'スイムレーンを折りたたみました' : 'スイムレーンを展開しました');
+  };
+
+  // 選択中の図形からクイックノード追加＆コネクタ自動生成
+  const addConnectedNodeFromSelected = (direction: 'right' | 'down') => {
+    const src = singleSelectedShape();
+    if (!src || src.type === 'lane') return;
+    pushHistory();
+    const b = getShapeBounds(src);
+    const w = Math.max(120, src.width || 140);
+    const h = Math.max(70, src.height || 80);
+    const gap = 50;
+
+    const rawX = direction === 'right' ? b.maxX + gap : b.minX;
+    const rawY = direction === 'down' ? b.maxY + gap : b.minY;
+    const nextX = Math.min(CANVAS_WIDTH - w - 20, Math.max(20, snapVal(rawX)));
+    const nextY = Math.min(CANVAS_HEIGHT - h - 20, Math.max(20, snapVal(rawY)));
+
+    const nextNode: Shape = {
+      id: crypto.randomUUID(),
+      type: 'rect',
+      x: nextX,
+      y: nextY,
+      width: w,
+      height: h,
+      fill: '#3b82f6',
+      fillType: 'solid',
+      opacity: 1,
+      cornerRadius: 10,
+      label: '次の処理',
+      labelColor: '#ffffff',
+      labelFontSize: 14,
+      labelFontWeight: 'bold',
+      labelTextAlign: 'middle',
+      autoFitLabel: true,
+    };
+
+    const nextConn: Connector = {
+      id: crypto.randomUUID(),
+      fromId: src.id,
+      toId: nextNode.id,
+      lineType: direction === 'down' ? 'orthogonal' : 'curve',
+      anchorMode: 'edge',
+      startEdgeEndType: 'none',
+      endEdgeEndType: 'arrow',
+      stroke: '#64748b',
+      strokeWidth: 2,
+      opacity: 1,
+      label: '',
+      waypoint: null,
+    };
+
+    setShapes((prev) => [...prev, nextNode]);
+    setConnectors((prev) => [...prev, nextConn]);
+    setSelectedIds([nextNode.id]);
+    setSelectedConnectorId(null);
+    notify('接続済みノードを追加しました');
+  };
+
+  // ダイアグラムテンプレート展開
+  const applyDiagramPreset = (kind: DiagramPresetType) => {
+    pushHistory();
+    const mkId = () => crypto.randomUUID();
+
+    if (kind === 'swimlane') {
+      const lane1 = mkId();
+      const lane2 = mkId();
+      const s1 = mkId();
+      const s2 = mkId();
+      const s3 = mkId();
+      const presetShapes: Shape[] = [
+        {
+          id: lane1,
+          type: 'lane',
+          x: 40,
+          y: 40,
+          width: 600,
+          height: 170,
+          expandedHeight: 170,
+          collapsed: false,
+          fill: '#3b82f6',
+          opacity: 1,
+          cornerRadius: 10,
+          borderEnabled: true,
+          borderStyle: 'solid',
+          borderColor: '#3b82f6',
+          borderWidth: 1.5,
+          label: '担当A（受付・申請）',
+          labelColor: '#ffffff',
+          labelFontSize: 13,
+          labelFontWeight: 'bold',
+        },
+        {
+          id: lane2,
+          type: 'lane',
+          x: 40,
+          y: 230,
+          width: 600,
+          height: 180,
+          expandedHeight: 180,
+          collapsed: false,
+          fill: '#10b981',
+          opacity: 1,
+          cornerRadius: 10,
+          borderEnabled: true,
+          borderStyle: 'solid',
+          borderColor: '#10b981',
+          borderWidth: 1.5,
+          label: '担当B（承認・処理）',
+          labelColor: '#ffffff',
+          labelFontSize: 13,
+          labelFontWeight: 'bold',
+        },
+        {
+          id: s1,
+          type: 'rect',
+          x: 80,
+          y: 95,
+          width: 140,
+          height: 75,
+          fill: '#3b82f6',
+          cornerRadius: 10,
+          opacity: 1,
+          label: '申請作成',
+          labelColor: '#ffffff',
+          labelFontWeight: 'bold',
+          autoFitLabel: true,
+        },
+        {
+          id: s2,
+          type: 'rect',
+          x: 270,
+          y: 290,
+          width: 140,
+          height: 75,
+          fill: '#10b981',
+          cornerRadius: 10,
+          opacity: 1,
+          label: '内容審査',
+          labelColor: '#ffffff',
+          labelFontWeight: 'bold',
+          autoFitLabel: true,
+        },
+        {
+          id: s3,
+          type: 'rect',
+          x: 460,
+          y: 95,
+          width: 140,
+          height: 75,
+          fill: '#6366f1',
+          cornerRadius: 10,
+          opacity: 1,
+          label: '完了通知',
+          labelColor: '#ffffff',
+          labelFontWeight: 'bold',
+          autoFitLabel: true,
+        },
+      ];
+      const presetConns: Connector[] = [
+        {
+          id: mkId(),
+          fromId: s1,
+          toId: s2,
+          lineType: 'orthogonal',
+          anchorMode: 'edge',
+          startEdgeEndType: 'none',
+          endEdgeEndType: 'arrow',
+          stroke: '#64748b',
+          strokeWidth: 2,
+          opacity: 1,
+          label: '提出',
+        },
+        {
+          id: mkId(),
+          fromId: s2,
+          toId: s3,
+          lineType: 'orthogonal',
+          anchorMode: 'edge',
+          startEdgeEndType: 'none',
+          endEdgeEndType: 'arrow',
+          stroke: '#64748b',
+          strokeWidth: 2,
+          opacity: 1,
+          label: '承認',
+        },
+      ];
+      setShapes(presetShapes);
+      setConnectors(presetConns);
+      setSelectedIds([lane1]);
+      notify('スイムレーン業務フローを展開しました');
+      return;
+    }
+
+    if (kind === 'flowchart') {
+      const n1 = mkId();
+      const n2 = mkId();
+      const n3 = mkId();
+      const n4 = mkId();
+      const presetShapes: Shape[] = [
+        {
+          id: n1,
+          type: 'ellipse',
+          x: 60,
+          y: 170,
+          width: 120,
+          height: 70,
+          fill: '#10b981',
+          opacity: 1,
+          label: '開始',
+          labelColor: '#ffffff',
+          labelFontSize: 14,
+          labelFontWeight: 'bold',
+          autoFitLabel: true,
+        },
+        {
+          id: n2,
+          type: 'rect',
+          x: 220,
+          y: 165,
+          width: 140,
+          height: 80,
+          fill: '#3b82f6',
+          cornerRadius: 10,
+          opacity: 1,
+          label: 'データ検証',
+          labelColor: '#ffffff',
+          labelFontSize: 14,
+          labelFontWeight: 'bold',
+          autoFitLabel: true,
+        },
+        {
+          id: n3,
+          type: 'diamond',
+          x: 400,
+          y: 155,
+          width: 120,
+          height: 100,
+          fill: '#8b5cf6',
+          opacity: 1,
+          label: 'OK?',
+          labelColor: '#ffffff',
+          labelFontSize: 14,
+          labelFontWeight: 'bold',
+          autoFitLabel: true,
+        },
+        {
+          id: n4,
+          type: 'rect',
+          x: 540,
+          y: 165,
+          width: 110,
+          height: 80,
+          fill: '#f59e0b',
+          cornerRadius: 10,
+          opacity: 1,
+          label: '完了出力',
+          labelColor: '#ffffff',
+          labelFontSize: 14,
+          labelFontWeight: 'bold',
+          autoFitLabel: true,
+        },
+      ];
+      const presetConns: Connector[] = [
+        {
+          id: mkId(),
+          fromId: n1,
+          toId: n2,
+          lineType: 'straight',
+          anchorMode: 'edge',
+          startEdgeEndType: 'none',
+          endEdgeEndType: 'arrow',
+          stroke: '#64748b',
+          strokeWidth: 2,
+          opacity: 1,
+        },
+        {
+          id: mkId(),
+          fromId: n2,
+          toId: n3,
+          lineType: 'straight',
+          anchorMode: 'edge',
+          startEdgeEndType: 'none',
+          endEdgeEndType: 'arrow',
+          stroke: '#64748b',
+          strokeWidth: 2,
+          opacity: 1,
+        },
+        {
+          id: mkId(),
+          fromId: n3,
+          toId: n4,
+          lineType: 'straight',
+          anchorMode: 'edge',
+          startEdgeEndType: 'none',
+          endEdgeEndType: 'arrow',
+          stroke: '#64748b',
+          strokeWidth: 2,
+          opacity: 1,
+          label: 'Yes',
+        },
+      ];
+      setShapes(presetShapes);
+      setConnectors(presetConns);
+      setSelectedIds([n1]);
+      notify('フローチャートテンプレートを展開しました');
+      return;
+    }
+
+    if (kind === 'sequence') {
+      const a1 = mkId();
+      const a2 = mkId();
+      const a3 = mkId();
+      const l1 = mkId();
+      const l2 = mkId();
+      const l3 = mkId();
+      const presetShapes: Shape[] = [
+        {
+          id: a1,
+          type: 'rect',
+          x: 80,
+          y: 40,
+          width: 120,
+          height: 50,
+          fill: '#3b82f6',
+          cornerRadius: 8,
+          opacity: 1,
+          label: 'Client',
+          labelColor: '#ffffff',
+          labelFontWeight: 'bold',
+          autoFitLabel: true,
+        },
+        {
+          id: a2,
+          type: 'rect',
+          x: 280,
+          y: 40,
+          width: 120,
+          height: 50,
+          fill: '#6366f1',
+          cornerRadius: 8,
+          opacity: 1,
+          label: 'API Server',
+          labelColor: '#ffffff',
+          labelFontWeight: 'bold',
+          autoFitLabel: true,
+        },
+        {
+          id: a3,
+          type: 'rect',
+          x: 480,
+          y: 40,
+          width: 120,
+          height: 50,
+          fill: '#10b981',
+          cornerRadius: 8,
+          opacity: 1,
+          label: 'Database',
+          labelColor: '#ffffff',
+          labelFontWeight: 'bold',
+          autoFitLabel: true,
+        },
+        {
+          id: l1,
+          type: 'line',
+          x: 140,
+          y: 95,
+          x2: 140,
+          y2: 390,
+          width: 0,
+          height: 0,
+          fill: '#94a3b8',
+          strokeWidth: 2,
+          opacity: 0.7,
+        },
+        {
+          id: l2,
+          type: 'line',
+          x: 340,
+          y: 95,
+          x2: 340,
+          y2: 390,
+          width: 0,
+          height: 0,
+          fill: '#94a3b8',
+          strokeWidth: 2,
+          opacity: 0.7,
+        },
+        {
+          id: l3,
+          type: 'line',
+          x: 540,
+          y: 95,
+          x2: 540,
+          y2: 390,
+          width: 0,
+          height: 0,
+          fill: '#94a3b8',
+          strokeWidth: 2,
+          opacity: 0.7,
+        },
+      ];
+      setShapes(presetShapes);
+      setConnectors([]);
+      setSelectedIds([a1]);
+      notify('シーケンス図テンプレートを展開しました');
+      return;
+    }
+
+    const center = mkId();
+    const b1 = mkId();
+    const b2 = mkId();
+    const b3 = mkId();
+    const presetShapes: Shape[] = [
+      {
+        id: center,
+        type: 'ellipse',
+        x: 260,
+        y: 180,
+        width: 160,
+        height: 86,
+        fill: '#ec4899',
+        opacity: 1,
+        label: '中心テーマ',
+        labelColor: '#ffffff',
+        labelFontSize: 15,
+        labelFontWeight: 'bold',
+        autoFitLabel: true,
+      },
+      {
+        id: b1,
+        type: 'rect',
+        x: 50,
+        y: 80,
+        width: 130,
+        height: 60,
+        fill: '#3b82f6',
+        cornerRadius: 16,
+        opacity: 1,
+        label: 'アイデア A',
+        labelColor: '#ffffff',
+        labelFontWeight: 'bold',
+        autoFitLabel: true,
+      },
+      {
+        id: b2,
+        type: 'rect',
+        x: 500,
+        y: 90,
+        width: 130,
+        height: 60,
+        fill: '#10b981',
+        cornerRadius: 16,
+        opacity: 1,
+        label: 'アイデア B',
+        labelColor: '#ffffff',
+        labelFontWeight: 'bold',
+        autoFitLabel: true,
+      },
+      {
+        id: b3,
+        type: 'rect',
+        x: 500,
+        y: 290,
+        width: 130,
+        height: 60,
+        fill: '#f59e0b',
+        cornerRadius: 16,
+        opacity: 1,
+        label: 'アイデア C',
+        labelColor: '#ffffff',
+        labelFontWeight: 'bold',
+        autoFitLabel: true,
+      },
+    ];
+    const presetConns: Connector[] = [
+      {
+        id: mkId(),
+        fromId: center,
+        toId: b1,
+        lineType: 'curve',
+        anchorMode: 'edge',
+        startEdgeEndType: 'none',
+        endEdgeEndType: 'none',
+        stroke: '#ec4899',
+        strokeWidth: 2.5,
+        opacity: 1,
+      },
+      {
+        id: mkId(),
+        fromId: center,
+        toId: b2,
+        lineType: 'curve',
+        anchorMode: 'edge',
+        startEdgeEndType: 'none',
+        endEdgeEndType: 'none',
+        stroke: '#3b82f6',
+        strokeWidth: 2.5,
+        opacity: 1,
+      },
+      {
+        id: mkId(),
+        fromId: center,
+        toId: b3,
+        lineType: 'curve',
+        anchorMode: 'edge',
+        startEdgeEndType: 'none',
+        endEdgeEndType: 'none',
+        stroke: '#10b981',
+        strokeWidth: 2.5,
+        opacity: 1,
+      },
+    ];
+    setShapes(presetShapes);
+    setConnectors(presetConns);
+    setSelectedIds([center]);
+    notify('マインドマップテンプレートを展開しました');
+  };
+
+  const updateShape = (id: string, updates: Partial<Shape>, recordHistory = false) => {
+    if (recordHistory) pushHistory();
     setShapes((prev) =>
       prev.map((shape) => (shape.id === id ? { ...shape, ...updates } : shape))
     );
+  };
+
+  // 複数選択時のバルクスタイル適用
+  const updateSelectedShapesBulk = (updates: Partial<Shape>) => {
+    const ids = selectedIds();
+    if (ids.length === 0) return;
+    pushHistory();
+    const idSet = new Set(ids);
+    setShapes((prev) => prev.map((s) => (idSet.has(s.id) ? { ...s, ...updates } : s)));
+    notify(`${ids.length} 件の要素スタイルを一括更新しました`);
   };
 
   const groupSelected = () => {
@@ -1397,9 +1958,10 @@ export default function SvgEditor() {
     if (ids.length < 2) return;
 
     const currentShapes = shapes();
-    const targets = currentShapes.filter((s) => ids.includes(s.id));
+    const targets = currentShapes.filter((s) => ids.includes(s.id) && s.type !== 'lane');
     if (targets.length < 2) return;
 
+    pushHistory();
     let insertIndex = 0;
     currentShapes.forEach((s, idx) => {
       if (ids.includes(s.id)) insertIndex = idx;
@@ -1430,12 +1992,13 @@ export default function SvgEditor() {
       height: bounds.maxY - bounds.minY,
     };
 
+    const targetIds = new Set(targets.map((t) => t.id));
     const remainingBefore = currentShapes
       .slice(0, insertIndex + 1)
-      .filter((s) => !ids.includes(s.id));
+      .filter((s) => !targetIds.has(s.id));
     const remainingAfter = currentShapes
       .slice(insertIndex + 1)
-      .filter((s) => !ids.includes(s.id));
+      .filter((s) => !targetIds.has(s.id));
 
     setShapes([...remainingBefore, groupShape, ...remainingAfter]);
     setSelectedIds([newGroupId]);
@@ -1466,6 +2029,7 @@ export default function SvgEditor() {
     }
 
     if (ungroupedCount > 0) {
+      pushHistory();
       setShapes(nextShapes);
       setSelectedIds(nextSelected);
       notify(`${ungroupedCount} 個の合成グループを解除しました`);
@@ -1476,6 +2040,7 @@ export default function SvgEditor() {
     const ids = selectedIds();
     if (ids.length === 0) return;
 
+    pushHistory();
     setShapes((prev) => {
       const selectedSet = new Set(ids);
       if (direction === 'front') {
@@ -1516,6 +2081,7 @@ export default function SvgEditor() {
 
     const ids = selectedIds();
     if (ids.length === 0) return;
+    pushHistory();
     const selectedSet = new Set(ids);
     setShapes((prev) => prev.filter((s) => !selectedSet.has(s.id)));
     setConnectors((prev) =>
@@ -1526,6 +2092,7 @@ export default function SvgEditor() {
 
   const handleCanvasPointerDown = (e: PointerEvent) => {
     if (e.button !== 0) return;
+    setEditingShapeId(null);
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     const pt = toSvgCoords(e.clientX, e.clientY);
     const additive = e.shiftKey;
@@ -1536,6 +2103,7 @@ export default function SvgEditor() {
       setSelectedIds([]);
     }
     setDragMode('marquee');
+    setDidMutateInDrag(false);
     setMarquee({
       startX: pt.x,
       startY: pt.y,
@@ -1549,8 +2117,13 @@ export default function SvgEditor() {
   const handleShapePointerDown = (e: PointerEvent, shape: Shape) => {
     e.stopPropagation();
     if (e.button !== 0) return;
+    if (editingShapeId() === shape.id) return;
 
     if (connectMode()) {
+      if (shape.type === 'lane') {
+        notify('スイムレーン自体にはコネクタを接続できません');
+        return;
+      }
       const src = connectSourceId();
       if (!src) {
         setConnectSourceId(shape.id);
@@ -1582,7 +2155,23 @@ export default function SvgEditor() {
 
     const pt = toSvgCoords(e.clientX, e.clientY);
     setLastPointer(pt);
+    setDidMutateInDrag(false);
     setDragMode('move');
+  };
+
+  const handleShapeDoubleClick = (e: MouseEvent, shape: Shape) => {
+    e.stopPropagation();
+    if (
+      shape.type === 'rect' ||
+      shape.type === 'ellipse' ||
+      shape.type === 'diamond' ||
+      shape.type === 'text' ||
+      shape.type === 'lane'
+    ) {
+      setEditingShapeId(shape.id);
+      setSelectedIds([shape.id]);
+      setSelectedConnectorId(null);
+    }
   };
 
   const handleResizeCornerDown = (e: PointerEvent, shape: Shape, corner: ResizeCorner) => {
@@ -1592,6 +2181,7 @@ export default function SvgEditor() {
 
     setSelectedConnectorId(null);
     setSelectedIds([shape.id]);
+    setDidMutateInDrag(false);
     setResizeSession({
       shapeId: shape.id,
       corner,
@@ -1609,8 +2199,46 @@ export default function SvgEditor() {
     setSelectedConnectorId(null);
     setSelectedIds([shape.id]);
     setActiveEndpointId(shape.id);
+    setDidMutateInDrag(false);
     setDragMode(mode);
     setLastPointer(toSvgCoords(e.clientX, e.clientY));
+  };
+
+  const handleWaypointDown = (e: PointerEvent, connId: string) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    svgRef?.setPointerCapture(e.pointerId);
+    setSelectedConnectorId(connId);
+    setSelectedIds([]);
+    setActiveWaypointConnId(connId);
+    setDidMutateInDrag(false);
+    setDragMode('waypoint');
+  };
+
+  // 移動対象にスイムレーンが含まれる場合、その内包要素も連動して移動対象に含める
+  const expandMoveTargetIds = (baseIds: string[], allShapes: Shape[]): Set<string> => {
+    const result = new Set(baseIds);
+    for (const id of baseIds) {
+      const lane = allShapes.find((s) => s.id === id && s.type === 'lane');
+      if (!lane) continue;
+      const fullH = lane.collapsed ? (lane.expandedHeight ?? 150) : lane.height;
+      const laneBox: Bounds = {
+        minX: lane.x,
+        minY: lane.y,
+        maxX: lane.x + lane.width,
+        maxY: lane.y + fullH,
+      };
+      for (const s of allShapes) {
+        if (s.type === 'lane' || result.has(s.id)) continue;
+        const b = getShapeBounds(s);
+        const cx = (b.minX + b.maxX) / 2;
+        const cy = (b.minY + b.maxY) / 2;
+        if (cx >= laneBox.minX && cx <= laneBox.maxX && cy >= laneBox.minY && cy <= laneBox.maxY) {
+          result.add(s.id);
+        }
+      }
+    }
+    return result;
   };
 
   const handleCanvasPointerMove = (e: PointerEvent) => {
@@ -1619,67 +2247,18 @@ export default function SvgEditor() {
 
     const pt = toSvgCoords(e.clientX, e.clientY);
 
-    if (mode === 'connectorMidpoint') {
-      const session = midpointSession();
-      if (!session) return;
-      const conn = connectors().find((c) => c.id === session.connectorId);
-      if (!conn || !conn.waypoints) return;
-
-      const useSnap = snapEnabled() && !e.altKey;
-      const snapCoord = (v: number) => (useSnap ? Math.round(v / gridSize()) * gridSize() : v);
-
-      // アライメント候補（接続元・接続先図形の中心および同一コネクタ内の他頂点）
-      const fromShape = shapes().find((s) => s.id === conn.fromId);
-      const toShape = shapes().find((s) => s.id === conn.toId);
-      const alignCandidates: Point[] = [];
-      if (fromShape) alignCandidates.push(getBoundsCenter(getShapeBounds(fromShape)));
-      if (toShape) alignCandidates.push(getBoundsCenter(getShapeBounds(toShape)));
-      conn.waypoints.forEach((wp, idx) => {
-        if (idx !== session.wpIndexA && idx !== session.wpIndexB) {
-          alignCandidates.push(wp);
-        }
-      });
-
-      const nextWaypoints = conn.waypoints.map((p) => ({ ...p }));
-      const wpA = nextWaypoints[session.wpIndexA];
-      const wpB = nextWaypoints[session.wpIndexB];
-      if (!wpA || !wpB) return;
-
-      const alignThreshold = 6;
-
-      if (session.orientation === 'horizontal') {
-        let targetY = snapCoord(pt.y);
-        for (const cand of alignCandidates) {
-          if (Math.abs(cand.y - pt.y) < alignThreshold) {
-            targetY = cand.y;
-            break;
-          }
-        }
-        wpA.y = targetY;
-        wpB.y = targetY;
-
-        const prev = nextWaypoints[session.wpIndexA - 1];
-        const after = nextWaypoints[session.wpIndexB + 1];
-        if (prev && Math.abs(prev.x - wpA.x) < 1e-3) prev.y = targetY;
-        if (after && Math.abs(after.x - wpB.x) < 1e-3) after.y = targetY;
-      } else {
-        let targetX = snapCoord(pt.x);
-        for (const cand of alignCandidates) {
-          if (Math.abs(cand.x - pt.x) < alignThreshold) {
-            targetX = cand.x;
-            break;
-          }
-        }
-        wpA.x = targetX;
-        wpB.x = targetX;
-
-        const prev = nextWaypoints[session.wpIndexA - 1];
-        const after = nextWaypoints[session.wpIndexB + 1];
-        if (prev && Math.abs(prev.y - wpA.y) < 1e-3) prev.x = targetX;
-        if (after && Math.abs(after.y - wpB.y) < 1e-3) after.x = targetX;
+    if (mode === 'waypoint') {
+      const cid = activeWaypointConnId();
+      if (!cid) return;
+      if (!didMutateInDrag()) {
+        pushHistory();
+        setDidMutateInDrag(true);
       }
-
-      updateConnector(conn.id, { waypoints: nextWaypoints });
+      const wx = snapVal(pt.x);
+      const wy = snapVal(pt.y);
+      setConnectors((prev) =>
+        prev.map((c) => (c.id === cid ? { ...c, waypoint: { x: wx, y: wy } } : c))
+      );
       return;
     }
 
@@ -1696,8 +2275,9 @@ export default function SvgEditor() {
         maxY: Math.max(nextMarquee.startY, nextMarquee.currentY),
       };
 
+      const hiddenSet = hiddenShapeIdsByCollapsedLanes();
       const hitIds = shapes()
-        .filter((s) => isIntersecting(getShapeBounds(s), box))
+        .filter((s) => s.type !== 'lane' && !hiddenSet.has(s.id) && isIntersecting(getShapeBounds(s), box))
         .map((s) => s.id);
 
       const merged = Array.from(new Set([...nextMarquee.baseSelectedIds, ...hitIds]));
@@ -1708,6 +2288,10 @@ export default function SvgEditor() {
     if (mode === 'resize') {
       const session = resizeSession();
       if (!session) return;
+      if (!didMutateInDrag()) {
+        pushHistory();
+        setDidMutateInDrag(true);
+      }
 
       const nextBounds = computeNextBoundsFromCorner(
         session.corner,
@@ -1735,8 +2319,9 @@ export default function SvgEditor() {
       const rawDy = pt.y - prevPt.y;
       if (rawDx === 0 && rawDy === 0) return;
 
-      const selectedSet = new Set(selectedIds());
-      const firstTarget = shapes().find((s) => selectedSet.has(s.id));
+      const allShapes = shapes();
+      const selectedSet = expandMoveTargetIds(selectedIds(), allShapes);
+      const firstTarget = allShapes.find((s) => selectedIds().includes(s.id));
 
       if (snapEnabled() && firstTarget) {
         const b = getShapeBounds(firstTarget);
@@ -1746,17 +2331,23 @@ export default function SvgEditor() {
         const snapDy = snappedMinY - b.minY;
         if (snapDx === 0 && snapDy === 0) return;
 
+        if (!didMutateInDrag()) {
+          pushHistory();
+          setDidMutateInDrag(true);
+        }
         setLastPointer({ x: prevPt.x + snapDx, y: prevPt.y + snapDy });
         setShapes((prev) =>
           prev.map((s) => (selectedSet.has(s.id) ? translateShape(s, snapDx, snapDy) : s))
         );
-        shiftConnectedWaypointsOnMove(selectedSet, snapDx, snapDy);
       } else {
+        if (!didMutateInDrag()) {
+          pushHistory();
+          setDidMutateInDrag(true);
+        }
         setLastPointer(pt);
         setShapes((prev) =>
           prev.map((s) => (selectedSet.has(s.id) ? translateShape(s, rawDx, rawDy) : s))
         );
-        shiftConnectedWaypointsOnMove(selectedSet, rawDx, rawDy);
       }
       return;
     }
@@ -1764,6 +2355,10 @@ export default function SvgEditor() {
     if (mode === 'endpoint1' || mode === 'endpoint2') {
       const targetId = activeEndpointId();
       if (!targetId) return;
+      if (!didMutateInDrag()) {
+        pushHistory();
+        setDidMutateInDrag(true);
+      }
       const nx = snapVal(pt.x);
       const ny = snapVal(pt.y);
       setLastPointer(pt);
@@ -1780,31 +2375,12 @@ export default function SvgEditor() {
   };
 
   const handleCanvasPointerUp = () => {
-    // 中点ドラッグ終了時に一直線へ戻った冗長折れ点を自動クリーンアップ
-    if (dragMode() === 'connectorMidpoint') {
-      const session = midpointSession();
-      if (session) {
-        const conn = connectors().find((c) => c.id === session.connectorId);
-        if (conn && conn.waypoints && conn.waypoints.length > 0) {
-          const geom = computeConnectorGeometry(conn);
-          if (geom) {
-            const simplified = simplifyOrthogonalWaypoints(
-              { x: geom.startX, y: geom.startY },
-              conn.waypoints,
-              { x: geom.endX, y: geom.endY },
-              2
-            );
-            updateConnector(conn.id, { waypoints: simplified });
-          }
-        }
-      }
-    }
-
     setDragMode(null);
     setActiveEndpointId(null);
+    setActiveWaypointConnId(null);
     setResizeSession(null);
-    setMidpointSession(null);
     setMarquee(null);
+    setDidMutateInDrag(false);
   };
 
   const escapeXml = (unsafe: string) =>
@@ -1853,6 +2429,18 @@ export default function SvgEditor() {
     return ` stroke="${color}" stroke-width="${fmtNum(width)}"${dashAttr}`;
   };
 
+  const serializeNodeLabelToSvg = (s: Shape, indent: string): string => {
+    if (!s.label || (s.type !== 'rect' && s.type !== 'ellipse' && s.type !== 'diamond')) {
+      return '';
+    }
+    const cx = s.x + s.width / 2;
+    const cy = s.y + s.height / 2;
+    const fs = getEffectiveLabelFontSize(s);
+    const color = escapeXml(s.labelColor || '#ffffff');
+    const weight = s.labelFontWeight === 'bold' ? ' font-weight="bold"' : '';
+    return `${indent}<text data-node-label-for="${escapeXml(s.id)}" x="${fmtNum(cx)}" y="${fmtNum(cy)}" fill="${color}" font-size="${fmtNum(fs)}"${weight} text-anchor="middle" dominant-baseline="central">${escapeXml(s.label)}</text>`;
+  };
+
   const serializeShapeToSvg = (s: Shape, indent = '  '): string => {
     const idAttr = ` data-shape-id="${escapeXml(s.id)}"`;
     const borderAttrs = buildShapeBorderAttrs(s);
@@ -1865,17 +2453,36 @@ export default function SvgEditor() {
     const filterAttr = s.shadowEnabled ? ` filter="url(#${getShadowDefId(s)})"` : '';
     const fillVal = resolveFillAttr(s);
 
+    if (s.type === 'lane') {
+      const h = s.collapsed ? LANE_HEADER_HEIGHT : s.height;
+      const rx = Math.max(0, s.cornerRadius ?? 8);
+      const laneStroke = escapeXml(s.borderColor || s.fill || '#3b82f6');
+      return [
+        `${indent}<g${idAttr} data-shape-type="lane"${opacityAttr}>`,
+        `${indent}  <rect x="${fmtNum(s.x)}" y="${fmtNum(s.y)}" width="${fmtNum(s.width)}" height="${fmtNum(h)}" rx="${fmtNum(rx)}" ry="${fmtNum(rx)}" fill="${escapeXml(s.fill)}" fill-opacity="0.08" stroke="${laneStroke}" stroke-width="${fmtNum(s.borderWidth ?? 1.5)}" />`,
+        `${indent}  <rect x="${fmtNum(s.x)}" y="${fmtNum(s.y)}" width="${fmtNum(s.width)}" height="${LANE_HEADER_HEIGHT}" rx="${fmtNum(rx)}" ry="${fmtNum(rx)}" fill="${escapeXml(s.fill)}" />`,
+        `${indent}  <text x="${fmtNum(s.x + 14)}" y="${fmtNum(s.y + LANE_HEADER_HEIGHT / 2)}" fill="${escapeXml(s.labelColor || '#ffffff')}" font-size="${fmtNum(s.labelFontSize ?? 13)}" font-weight="bold" dominant-baseline="central">${escapeXml(s.label || 'スイムレーン')}</text>`,
+        `${indent}</g>`,
+      ].join('\n');
+    }
+
     if (s.type === 'rect') {
       const rx = Math.max(0, s.cornerRadius ?? 0);
       const rxAttr = rx > 0 ? ` rx="${fmtNum(rx)}" ry="${fmtNum(rx)}"` : '';
       const outer = `${indent}<rect${idAttr} x="${fmtNum(s.x)}" y="${fmtNum(s.y)}" width="${fmtNum(s.width)}" height="${fmtNum(s.height)}"${rxAttr} fill="${fillVal}"${opacityAttr}${filterAttr}${borderAttrs} />`;
-      if (!isDouble) return outer;
-      const innerW = Math.max(1, s.width - inset * 2);
-      const innerH = Math.max(1, s.height - inset * 2);
-      const innerRx = Math.max(0, rx - inset * 0.6);
-      const innerRxAttr = innerRx > 0 ? ` rx="${fmtNum(innerRx)}" ry="${fmtNum(innerRx)}"` : '';
-      const inner = `${indent}<rect x="${fmtNum(s.x + inset)}" y="${fmtNum(s.y + inset)}" width="${fmtNum(innerW)}" height="${fmtNum(innerH)}"${innerRxAttr} fill="none" stroke="${borderColor}" stroke-width="${fmtNum(subStrokeWidth)}"${opacityAttr} />`;
-      return `${outer}\n${inner}`;
+      const parts = [outer];
+      if (isDouble) {
+        const innerW = Math.max(1, s.width - inset * 2);
+        const innerH = Math.max(1, s.height - inset * 2);
+        const innerRx = Math.max(0, rx - inset * 0.6);
+        const innerRxAttr = innerRx > 0 ? ` rx="${fmtNum(innerRx)}" ry="${fmtNum(innerRx)}"` : '';
+        parts.push(
+          `${indent}<rect x="${fmtNum(s.x + inset)}" y="${fmtNum(s.y + inset)}" width="${fmtNum(innerW)}" height="${fmtNum(innerH)}"${innerRxAttr} fill="none" stroke="${borderColor}" stroke-width="${fmtNum(subStrokeWidth)}"${opacityAttr} />`
+        );
+      }
+      const lbl = serializeNodeLabelToSvg(s, indent);
+      if (lbl) parts.push(lbl);
+      return parts.join('\n');
     }
     if (s.type === 'ellipse') {
       const rx = s.width / 2;
@@ -1883,17 +2490,29 @@ export default function SvgEditor() {
       const cx = s.x + rx;
       const cy = s.y + ry;
       const outer = `${indent}<ellipse${idAttr} cx="${fmtNum(cx)}" cy="${fmtNum(cy)}" rx="${fmtNum(rx)}" ry="${fmtNum(ry)}" fill="${fillVal}"${opacityAttr}${filterAttr}${borderAttrs} />`;
-      if (!isDouble) return outer;
-      const innerRx = Math.max(1, rx - inset);
-      const innerRy = Math.max(1, ry - inset);
-      const inner = `${indent}<ellipse cx="${fmtNum(cx)}" cy="${fmtNum(cy)}" rx="${fmtNum(innerRx)}" ry="${fmtNum(innerRy)}" fill="none" stroke="${borderColor}" stroke-width="${fmtNum(subStrokeWidth)}"${opacityAttr} />`;
-      return `${outer}\n${inner}`;
+      const parts = [outer];
+      if (isDouble) {
+        const innerRx = Math.max(1, rx - inset);
+        const innerRy = Math.max(1, ry - inset);
+        parts.push(
+          `${indent}<ellipse cx="${fmtNum(cx)}" cy="${fmtNum(cy)}" rx="${fmtNum(innerRx)}" ry="${fmtNum(innerRy)}" fill="none" stroke="${borderColor}" stroke-width="${fmtNum(subStrokeWidth)}"${opacityAttr} />`
+        );
+      }
+      const lbl = serializeNodeLabelToSvg(s, indent);
+      if (lbl) parts.push(lbl);
+      return parts.join('\n');
     }
     if (s.type === 'diamond') {
       const outer = `${indent}<polygon${idAttr} points="${getDiamondPoints(s)}" fill="${fillVal}"${opacityAttr}${filterAttr}${borderAttrs} />`;
-      if (!isDouble) return outer;
-      const inner = `${indent}<polygon points="${getDiamondPoints(s, inset)}" fill="none" stroke="${borderColor}" stroke-width="${fmtNum(subStrokeWidth)}"${opacityAttr} />`;
-      return `${outer}\n${inner}`;
+      const parts = [outer];
+      if (isDouble) {
+        parts.push(
+          `${indent}<polygon points="${getDiamondPoints(s, inset)}" fill="none" stroke="${borderColor}" stroke-width="${fmtNum(subStrokeWidth)}"${opacityAttr} />`
+        );
+      }
+      const lbl = serializeNodeLabelToSvg(s, indent);
+      if (lbl) parts.push(lbl);
+      return parts.join('\n');
     }
     if (s.type === 'line') {
       const x2 = s.x2 ?? s.x + 100;
@@ -1956,7 +2575,7 @@ export default function SvgEditor() {
     const metaAttrs = `data-connector-id="${escapeXml(conn.id)}" data-from-id="${escapeXml(conn.fromId)}" data-to-id="${escapeXml(conn.toId)}" data-line-type="${escapeXml(conn.lineType)}" data-anchor-mode="${escapeXml(conn.anchorMode)}" data-start-edge="${escapeXml(conn.startEdgeEndType)}" data-end-edge="${escapeXml(conn.endEdgeEndType)}"`;
     const lines: string[] = [
       `${indent}<g ${metaAttrs}${opacityAttr}>`,
-      `${indent}  <path d="${geom.pathD}" fill="none" stroke="${escapeXml(conn.stroke)}" stroke-width="${fmtNum(conn.strokeWidth)}" stroke-linejoin="round" />`,
+      `${indent}  <path d="${geom.pathD}" fill="none" stroke="${escapeXml(conn.stroke)}" stroke-width="${fmtNum(conn.strokeWidth)}" />`,
     ];
 
     const startCap = buildEdgeEndSvg(
@@ -1980,6 +2599,14 @@ export default function SvgEditor() {
       indent + '  '
     );
     if (endCap) lines.push(endCap);
+
+    if (conn.label) {
+      const badgeW = Math.max(28, conn.label.length * 11 + 14);
+      lines.push(
+        `${indent}  <rect x="${fmtNum(geom.midX - badgeW / 2)}" y="${fmtNum(geom.midY - 11)}" width="${fmtNum(badgeW)}" height="22" rx="11" fill="${escapeXml(canvasBg())}" stroke="${escapeXml(conn.stroke)}" stroke-width="1" />`,
+        `${indent}  <text x="${fmtNum(geom.midX)}" y="${fmtNum(geom.midY)}" fill="${escapeXml(conn.stroke)}" font-size="11" font-weight="700" text-anchor="middle" dominant-baseline="central">${escapeXml(conn.label)}</text>`
+      );
+    }
 
     lines.push(`${indent}</g>`);
     return lines.join('\n');
@@ -2026,6 +2653,8 @@ export default function SvgEditor() {
   };
 
   const generateSvgCode = () => {
+    const hiddenSet = hiddenShapeIdsByCollapsedLanes();
+    const visibleShapes = shapes().filter((s) => !hiddenSet.has(s.id));
     const defsBlock = buildSvgDefsCode();
     const bgRect = `  <rect x="0" y="0" width="${CANVAS_WIDTH}" height="${CANVAS_HEIGHT}" fill="${escapeXml(canvasBg())}" />`;
     const centerConnsSvg = connectors()
@@ -2033,7 +2662,7 @@ export default function SvgEditor() {
       .map((c) => serializeConnectorToSvg(c, '  '))
       .filter(Boolean)
       .join('\n');
-    const shapesSvg = shapes()
+    const shapesSvg = visibleShapes
       .map((s) => serializeShapeToSvg(s, '  '))
       .join('\n');
     const edgeConnsSvg = connectors()
@@ -2066,10 +2695,48 @@ export default function SvgEditor() {
     notify('drawing.svg を保存しました');
   };
 
+  // 高解像度 PNG エクスポート
+  const exportPngFile = () => {
+    const svgString = generateSvgCode();
+    const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.onload = () => {
+      const scale = 2;
+      const canvas = document.createElement('canvas');
+      canvas.width = CANVAS_WIDTH * scale;
+      canvas.height = CANVAS_HEIGHT * scale;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.scale(scale, scale);
+        ctx.drawImage(img, 0, 0);
+        canvas.toBlob((pngBlob) => {
+          if (pngBlob) {
+            const pngUrl = URL.createObjectURL(pngBlob);
+            const a = document.createElement('a');
+            a.href = pngUrl;
+            a.download = 'drawing.png';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(pngUrl);
+            notify('drawing.png (2x) を保存しました');
+          }
+        }, 'image/png');
+      }
+      URL.revokeObjectURL(url);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      notify('PNG変換に失敗しました');
+    };
+    img.src = url;
+  };
+
   const exportJsonFile = () => {
     const payload = JSON.stringify(
       {
-        version: 8,
+        version: 9,
         width: CANVAS_WIDTH,
         height: CANVAS_HEIGHT,
         backgroundColor: canvasBg(),
@@ -2146,11 +2813,10 @@ export default function SvgEditor() {
           anchorMode === 'center' ? 'none' : parseEdgeEndType(c.endEdgeEndType, legacyEnd);
         const mappedFromId = shapeIdMap ? (shapeIdMap.get(c.fromId) ?? c.fromId) : c.fromId;
         const mappedToId = shapeIdMap ? (shapeIdMap.get(c.toId) ?? c.toId) : c.toId;
-        const waypoints: Point[] = Array.isArray(c.waypoints)
-          ? c.waypoints
-              .filter((p: any) => p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)))
-              .map((p: any) => ({ x: Number(p.x), y: Number(p.y) }))
-          : [];
+        const waypoint =
+          c.waypoint && typeof c.waypoint.x === 'number' && typeof c.waypoint.y === 'number'
+            ? { x: c.waypoint.x, y: c.waypoint.y }
+            : null;
         return {
           id: crypto.randomUUID(),
           fromId: mappedFromId,
@@ -2162,7 +2828,8 @@ export default function SvgEditor() {
           stroke: typeof c.stroke === 'string' ? c.stroke : '#64748b',
           strokeWidth: Number(c.strokeWidth) || 2,
           opacity: c.opacity !== undefined ? Math.max(0.1, Math.min(1, Number(c.opacity))) : 1,
-          waypoints,
+          label: typeof c.label === 'string' ? c.label : '',
+          waypoint,
         };
       });
 
@@ -2170,7 +2837,10 @@ export default function SvgEditor() {
     rawList
       .filter(
         (item: any) =>
-          item && ['rect', 'ellipse', 'circle', 'diamond', 'text', 'line', 'group'].includes(item.type)
+          item &&
+          ['rect', 'ellipse', 'circle', 'diamond', 'text', 'line', 'group', 'lane'].includes(
+            item.type
+          )
       )
       .map((item: any): Shape => {
         const type = (item.type === 'circle' ? 'ellipse' : item.type) as ShapeType;
@@ -2211,6 +2881,15 @@ export default function SvgEditor() {
           borderStyle,
           borderColor: typeof item.borderColor === 'string' ? item.borderColor : DEFAULT_BORDER_COLOR,
           borderWidth: item.borderWidth !== undefined ? Math.max(1, Number(item.borderWidth) || DEFAULT_BORDER_WIDTH) : DEFAULT_BORDER_WIDTH,
+          label: typeof item.label === 'string' ? item.label : '',
+          labelColor: typeof item.labelColor === 'string' ? item.labelColor : '#ffffff',
+          labelFontSize: item.labelFontSize !== undefined ? Number(item.labelFontSize) || 14 : 14,
+          labelFontWeight: item.labelFontWeight === 'normal' ? 'normal' : 'bold',
+          labelTextAlign:
+            item.labelTextAlign === 'start' || item.labelTextAlign === 'end' ? item.labelTextAlign : 'middle',
+          autoFitLabel: item.autoFitLabel !== undefined ? Boolean(item.autoFitLabel) : true,
+          collapsed: Boolean(item.collapsed),
+          expandedHeight: item.expandedHeight !== undefined ? Number(item.expandedHeight) : undefined,
           text: typeof item.text === 'string' ? item.text : undefined,
           fontSize: item.fontSize !== undefined ? Number(item.fontSize) || 24 : undefined,
           fontFamily: typeof item.fontFamily === 'string' ? item.fontFamily : 'sans-serif',
@@ -2246,6 +2925,7 @@ export default function SvgEditor() {
     if (attrGroups.length > 0) {
       const rawFromAttrs = attrGroups.map((el) => {
         const pathEl = el.querySelector('path');
+        const textEl = el.querySelector('text');
         return {
           id: el.getAttribute('data-connector-id') || crypto.randomUUID(),
           fromId: el.getAttribute('data-from-id') || '',
@@ -2257,6 +2937,7 @@ export default function SvgEditor() {
           stroke: pathEl?.getAttribute('stroke') || '#64748b',
           strokeWidth: Number(pathEl?.getAttribute('stroke-width')) || 2,
           opacity: el.getAttribute('opacity') ? Number(el.getAttribute('opacity')) : 1,
+          label: textEl?.textContent || '',
         };
       });
       return normalizeConnectorsList(rawFromAttrs, shapeIdMap);
@@ -2473,18 +3154,40 @@ export default function SvgEditor() {
             strokeWidth,
           });
         } else if (tag === 'text') {
-          registerShapeId(child, id);
           const x = num(child, 'x', 50);
           const y = num(child, 'y', 50);
+          const text = child.textContent || '';
           const fontSize = Math.max(8, num(child, 'font-size', 24));
           const fill = child.getAttribute('fill') || '#111827';
-          const text = child.textContent || '';
+          const anchor = child.getAttribute('text-anchor');
+          const baseline = child.getAttribute('dominant-baseline');
+
+          const prevShape = list[list.length - 1];
+          if (
+            prevShape &&
+            (prevShape.type === 'rect' || prevShape.type === 'ellipse' || prevShape.type === 'diamond') &&
+            (child.hasAttribute('data-node-label-for') ||
+              (anchor === 'middle' &&
+                baseline === 'central' &&
+                x >= prevShape.x &&
+                x <= prevShape.x + prevShape.width &&
+                y >= prevShape.y &&
+                y <= prevShape.y + prevShape.height))
+          ) {
+            prevShape.label = text;
+            prevShape.labelColor = fill;
+            prevShape.labelFontSize = fontSize;
+            prevShape.labelFontWeight = child.getAttribute('font-weight') === 'bold' ? 'bold' : 'normal';
+            prevShape.autoFitLabel = true;
+            continue;
+          }
+
+          registerShapeId(child, id);
           const fontFamily = child.getAttribute('font-family') || 'sans-serif';
           const fontWeight = child.getAttribute('font-weight') === 'bold' ? 'bold' : 'normal';
           const fontStyle = child.getAttribute('font-style') === 'italic' ? 'italic' : 'normal';
-          const rawAnchor = child.getAttribute('text-anchor');
           const textAlign: TextAlignType =
-            rawAnchor === 'middle' || rawAnchor === 'end' ? rawAnchor : 'start';
+            anchor === 'middle' || anchor === 'end' ? anchor : 'start';
           const border = parseBorderStyleFromSvg(child);
           list.push({
             id,
@@ -2504,6 +3207,38 @@ export default function SvgEditor() {
             ...border,
           });
         } else if (tag === 'g') {
+          if (child.getAttribute('data-shape-type') === 'lane') {
+            const rects = child.querySelectorAll('rect');
+            const textEl = child.querySelector('text');
+            const outerRect = rects[0];
+            const headerRect = rects[1];
+            if (outerRect) {
+              registerShapeId(child, id);
+              list.push({
+                id,
+                type: 'lane',
+                x: num(outerRect, 'x', 40),
+                y: num(outerRect, 'y', 40),
+                width: Math.max(120, num(outerRect, 'width', 580)),
+                height: Math.max(LANE_HEADER_HEIGHT, num(outerRect, 'height', 150)),
+                expandedHeight: Math.max(120, num(outerRect, 'height', 150)),
+                collapsed: false,
+                fill: headerRect?.getAttribute('fill') || '#3b82f6',
+                opacity: op,
+                cornerRadius: num(outerRect, 'rx', 10),
+                borderEnabled: true,
+                borderStyle: 'solid',
+                borderColor: outerRect.getAttribute('stroke') || '#3b82f6',
+                borderWidth: num(outerRect, 'stroke-width', 1.5),
+                label: textEl?.textContent || 'スイムレーン',
+                labelColor: textEl?.getAttribute('fill') || '#ffffff',
+                labelFontSize: num(textEl || outerRect, 'font-size', 13),
+                labelFontWeight: 'bold',
+              });
+              continue;
+            }
+          }
+
           const directChildElements = Array.from(child.children);
           const lastChild = directChildElements[directChildElements.length - 1];
           const secondLastChild = directChildElements[directChildElements.length - 2];
@@ -2655,6 +3390,7 @@ export default function SvgEditor() {
         return;
       }
 
+      pushHistory();
       if (replaceOnImport()) {
         setShapes(importedShapes);
         setConnectors(importedConnectors);
@@ -2805,6 +3541,89 @@ export default function SvgEditor() {
     </div>
   );
 
+  const renderNodeLabelControls = (shape: Shape) => {
+    if (
+      shape.type !== 'rect' &&
+      shape.type !== 'ellipse' &&
+      shape.type !== 'diamond' &&
+      shape.type !== 'lane'
+    ) {
+      return null;
+    }
+    const t = theme();
+    return (
+      <div style={sectionCardStyle()}>
+        <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center' }}>
+          <span style={sectionTitleStyle()}>
+            {shape.type === 'lane' ? 'レーンタイトル' : '図形ラベル (Node Text)'}
+          </span>
+          <Show when={shape.type !== 'lane'}>
+            <label
+              style={{
+                display: 'inline-flex',
+                'align-items': 'center',
+                gap: '4px',
+                'font-size': '11px',
+                color: shape.autoFitLabel ? '#3b82f6' : t.textMuted,
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={Boolean(shape.autoFitLabel)}
+                onChange={(e) => updateShape(shape.id, { autoFitLabel: e.currentTarget.checked }, true)}
+              />
+              自動フィット
+            </label>
+          </Show>
+        </div>
+
+        <input
+          type="text"
+          style={inputStyle()}
+          placeholder="ラベルを入力"
+          value={shape.label || ''}
+          onInput={(e) => updateShape(shape.id, { label: e.currentTarget.value })}
+        />
+
+        <div style={{ display: 'grid', 'grid-template-columns': '1fr 1fr', gap: '8px', 'align-items': 'center' }}>
+          <label style={{ display: 'flex', 'align-items': 'center', justifyContent: 'space-between', 'font-size': '12px', color: t.textMuted }}>
+            <span>文字色</span>
+            <input
+              type="color"
+              value={shape.labelColor || '#ffffff'}
+              onInput={(e) => updateShape(shape.id, { labelColor: e.currentTarget.value })}
+              style={{ width: '28px', height: '22px', border: `1px solid ${t.inputBorder}`, 'border-radius': '4px', padding: 0 }}
+            />
+          </label>
+          <label style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'font-size': '12px', color: t.textMuted }}>
+            <span>サイズ</span>
+            <input
+              type="number"
+              min="8"
+              max="64"
+              style={inputStyle()}
+              value={shape.labelFontSize ?? 14}
+              onInput={(e) =>
+                updateShape(shape.id, { labelFontSize: Math.max(8, Number(e.currentTarget.value) || 14) })
+              }
+            />
+          </label>
+        </div>
+
+        <Show when={shape.type === 'lane'}>
+          <button
+            type="button"
+            onClick={() => toggleLaneCollapse(shape.id)}
+            style={{ ...toolBtnStyle(Boolean(shape.collapsed)), 'justify-content': 'center' }}
+          >
+            {shape.collapsed ? '▸ レーンを展開する' : '▾ レーンを折りたたむ'}
+          </button>
+        </Show>
+      </div>
+    );
+  };
+
   const renderShapeFillControls = (shape: Shape) => {
     const t = theme();
     const isGradient = () => shape.fillType === 'gradient';
@@ -2815,9 +3634,13 @@ export default function SvgEditor() {
       <div style={sectionCardStyle()}>
         <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center' }}>
           <span style={sectionTitleStyle()}>
-            {shape.type === 'line' ? 'ストロークカラー' : '塗りつぶし (Fill)'}
+            {shape.type === 'line'
+              ? 'ストロークカラー'
+              : shape.type === 'lane'
+                ? 'レーンテーマ色'
+                : '塗りつぶし (Fill)'}
           </span>
-          <Show when={shape.type !== 'line' && shape.type !== 'text'}>
+          <Show when={shape.type !== 'line' && shape.type !== 'text' && shape.type !== 'lane'}>
             <div
               style={{
                 display: 'inline-flex',
@@ -2829,7 +3652,7 @@ export default function SvgEditor() {
             >
               <button
                 type="button"
-                onClick={() => updateShape(shape.id, { fillType: 'solid' })}
+                onClick={() => updateShape(shape.id, { fillType: 'solid' }, true)}
                 style={{
                   padding: '2px 8px',
                   'font-size': '11px',
@@ -2847,11 +3670,15 @@ export default function SvgEditor() {
               <button
                 type="button"
                 onClick={() =>
-                  updateShape(shape.id, {
-                    fillType: 'gradient',
-                    gradientEndColor: endColor(),
-                    gradientAngle: angle(),
-                  })
+                  updateShape(
+                    shape.id,
+                    {
+                      fillType: 'gradient',
+                      gradientEndColor: endColor(),
+                      gradientAngle: angle(),
+                    },
+                    true
+                  )
                 }
                 style={{
                   padding: '2px 8px',
@@ -2875,10 +3702,15 @@ export default function SvgEditor() {
           <div style={{ 'font-size': '11px', color: t.textMuted, 'margin-bottom': '4px' }}>
             {isGradient() ? '開始色' : 'カラー'}
           </div>
-          {renderColorPalette(shape.fill, (hex) => updateShape(shape.id, { fill: hex }))}
+          {renderColorPalette(shape.fill, (hex) =>
+            updateShape(
+              shape.id,
+              shape.type === 'lane' ? { fill: hex, borderColor: hex } : { fill: hex }
+            )
+          )}
         </div>
 
-        <Show when={isGradient() && shape.type !== 'line' && shape.type !== 'text'}>
+        <Show when={isGradient() && shape.type !== 'line' && shape.type !== 'text' && shape.type !== 'lane'}>
           <div>
             <div style={{ 'font-size': '11px', color: t.textMuted, 'margin-bottom': '4px' }}>終了色</div>
             {renderColorPalette(endColor(), (hex) =>
@@ -2941,12 +3773,16 @@ export default function SvgEditor() {
               checked={enabled()}
               onChange={(e) => {
                 const isOn = e.currentTarget.checked;
-                updateShape(shape.id, {
-                  borderEnabled: isOn,
-                  borderStyle: styleVal(),
-                  borderColor: colorVal(),
-                  borderWidth: widthVal(),
-                });
+                updateShape(
+                  shape.id,
+                  {
+                    borderEnabled: isOn,
+                    borderStyle: styleVal(),
+                    borderColor: colorVal(),
+                    borderWidth: widthVal(),
+                  },
+                  true
+                );
               }}
             />
             {enabled() ? 'あり' : 'なし'}
@@ -2973,7 +3809,7 @@ export default function SvgEditor() {
                   return (
                     <button
                       type="button"
-                      onClick={() => updateShape(shape.id, { borderStyle: item.value })}
+                      onClick={() => updateShape(shape.id, { borderStyle: item.value }, true)}
                       style={{
                         padding: '4px 2px',
                         'font-size': '11px',
@@ -3054,7 +3890,7 @@ export default function SvgEditor() {
           </span>
         </label>
 
-        <Show when={shape.type === 'rect'}>
+        <Show when={shape.type === 'rect' || shape.type === 'lane'}>
           <label style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'font-size': '12px', color: t.textSubtle }}>
             <span>角丸</span>
             <input
@@ -3092,13 +3928,17 @@ export default function SvgEditor() {
                 type="checkbox"
                 checked={hasShadow()}
                 onChange={(e) =>
-                  updateShape(shape.id, {
-                    shadowEnabled: e.currentTarget.checked,
-                    shadowColor: shadowColor(),
-                    shadowBlur: shadowBlur(),
-                    shadowOffsetX: shape.shadowOffsetX ?? DEFAULT_SHADOW_OFFSET_X,
-                    shadowOffsetY: shadowOffsetY(),
-                  })
+                  updateShape(
+                    shape.id,
+                    {
+                      shadowEnabled: e.currentTarget.checked,
+                      shadowColor: shadowColor(),
+                      shadowBlur: shadowBlur(),
+                      shadowOffsetX: shape.shadowOffsetX ?? DEFAULT_SHADOW_OFFSET_X,
+                      shadowOffsetY: shadowOffsetY(),
+                    },
+                    true
+                  )
                 }
               />
               {hasShadow() ? 'ON' : 'OFF'}
@@ -3153,27 +3993,34 @@ export default function SvgEditor() {
     );
   };
 
-  /** コネクタ用の中点ハンドル描画ヘルパー */
-  const renderConnectorMidpointHandles = (conn: Connector, midpoints: MidpointHandleInfo[]) => (
-    <Show when={selectedConnectorId() === conn.id && conn.lineType === 'orthogonal'}>
-      <For each={midpoints}>
-        {(mp) => (
-          <g
-            transform={`translate(${fmtNum(mp.position.x)}, ${fmtNum(mp.position.y)})`}
-            style={{
-              cursor: mp.orientation === 'horizontal' ? 'ns-resize' : 'ew-resize',
-            }}
-            onPointerDown={(e) =>
-              handleConnectorMidpointDown(e, conn, mp.segmentIndex, mp.orientation)
-            }
-          >
-            <circle r={9} fill="transparent" />
-            <circle r={4.5} fill="#ffffff" stroke="#3b82f6" stroke-width={1.75} />
-          </g>
-        )}
-      </For>
-    </Show>
-  );
+  const renderNodeLabelOverlay = (shape: Shape) => {
+    if (!shape.label || (shape.type !== 'rect' && shape.type !== 'ellipse' && shape.type !== 'diamond')) {
+      return null;
+    }
+    const cx = shape.x + shape.width / 2;
+    const cy = shape.y + shape.height / 2;
+    const fs = getEffectiveLabelFontSize(shape);
+    return (
+      <text
+        x={cx}
+        y={cy}
+        fill={shape.labelColor || '#ffffff'}
+        font-size={fs}
+        font-weight={shape.labelFontWeight || 'bold'}
+        text-anchor="middle"
+        dominant-baseline="central"
+        style={{ 'pointer-events': 'none', 'user-select': 'none' }}
+      >
+        {shape.label}
+      </text>
+    );
+  };
+
+  const editingShape = () => {
+    const eid = editingShapeId();
+    if (!eid) return null;
+    return shapes().find((s) => s.id === eid) || null;
+  };
 
   return (
     <div
@@ -3195,7 +4042,7 @@ export default function SvgEditor() {
           display: 'flex',
           'align-items': 'center',
           'justify-content': 'space-between',
-          gap: '12px',
+          gap: '10px',
           padding: '10px 16px',
           'background-color': theme().surface,
           'border-bottom': `1px solid ${theme().border}`,
@@ -3220,19 +4067,19 @@ export default function SvgEditor() {
               'box-shadow': '0 2px 6px rgba(59, 130, 246, 0.35)',
             }}
           >
-            S
+            D
           </div>
           <div>
             <div style={{ 'font-size': '14px', 'font-weight': '700', 'line-height': '1.2' }}>
-              SVG Vector Studio
+              SVG &amp; Diagram Studio
             </div>
             <div style={{ 'font-size': '11px', color: theme().textMuted }}>
-              図形・コネクタ・スタイル作図エディタ
+              図形・スイムレーン・フローチャート作図エディタ
             </div>
           </div>
         </div>
 
-        {/* 図形追加ツール群 */}
+        {/* 図形追加＆ダイアグラムツール群 */}
         <div
           style={{
             display: 'flex',
@@ -3260,6 +4107,9 @@ export default function SvgEditor() {
           <button style={toolBtnStyle()} onClick={() => addShape('text')} title="テキストを追加">
             <span style={{ 'font-weight': '700' }}>T</span> テキスト
           </button>
+          <button style={toolBtnStyle()} onClick={() => addShape('lane')} title="スイムレーン領域を追加">
+            <span style={{ color: '#3b82f6', 'font-weight': '700' }}>▤</span> レーン
+          </button>
 
           <div style={{ width: '1px', height: '20px', 'background-color': theme().borderStrong, margin: '0 2px' }} />
 
@@ -3285,6 +4135,59 @@ export default function SvgEditor() {
               2要素を接続
             </button>
           </Show>
+
+          <Show
+            when={
+              singleSelectedShape() &&
+              singleSelectedShape()!.type !== 'line' &&
+              singleSelectedShape()!.type !== 'lane'
+            }
+          >
+            <button
+              type="button"
+              onClick={() => addConnectedNodeFromSelected('right')}
+              style={toolBtnStyle()}
+              title="右側に接続済みノードを追加"
+            >
+              +右ノード
+            </button>
+            <button
+              type="button"
+              onClick={() => addConnectedNodeFromSelected('down')}
+              style={toolBtnStyle()}
+              title="下側に接続済みノードを追加"
+            >
+              +下ノード
+            </button>
+          </Show>
+
+          <div style={{ width: '1px', height: '20px', 'background-color': theme().borderStrong, margin: '0 2px' }} />
+
+          <select
+            value={presetType()}
+            onChange={(e) => setPresetType(e.currentTarget.value as DiagramPresetType)}
+            style={{
+              ...inputStyle(),
+              width: '108px',
+              'min-width': '0',
+              'max-width': '108px',
+              'flex-shrink': '0',
+            }}
+            title="ダイアグラムテンプレート種別"
+          >
+            <option value="flowchart">フロー</option>
+            <option value="swimlane">レーン</option>
+            <option value="sequence">シーケンス</option>
+            <option value="mindmap">マインド</option>
+          </select>
+          <button
+            type="button"
+            onClick={() => applyDiagramPreset(presetType())}
+            style={toolBtnStyle()}
+            title="テンプレートをキャンバスに展開"
+          >
+            テンプレ挿入
+          </button>
         </div>
 
         {/* 入出力・テーマ・コード表示アクション */}
@@ -3300,6 +4203,9 @@ export default function SvgEditor() {
           </button>
           <button style={toolBtnStyle()} onClick={exportSvgFile}>
             SVG保存
+          </button>
+          <button style={toolBtnStyle()} onClick={exportPngFile}>
+            PNG保存
           </button>
           <button style={toolBtnStyle()} onClick={exportJsonFile}>
             JSON保存
@@ -3332,7 +4238,7 @@ export default function SvgEditor() {
         </div>
       </header>
 
-      {/* サブツールバー（編集・整列・グリッド・ズーム・背景） */}
+      {/* サブツールバー（履歴・編集・整列・レイヤー・グリッド・ズーム・背景） */}
       <div
         style={{
           display: 'flex',
@@ -3347,6 +4253,25 @@ export default function SvgEditor() {
         }}
       >
         <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'flex-wrap': 'wrap' }}>
+          <button
+            style={toolBtnStyle(false, undoStack().length === 0)}
+            onClick={undo}
+            disabled={undoStack().length === 0}
+            title="元に戻す (Ctrl/Cmd+Z)"
+          >
+            ↶ 戻す ({undoStack().length})
+          </button>
+          <button
+            style={toolBtnStyle(false, redoStack().length === 0)}
+            onClick={redo}
+            disabled={redoStack().length === 0}
+            title="やり直す (Ctrl/Cmd+Shift+Z)"
+          >
+            ↷ やり直し ({redoStack().length})
+          </button>
+
+          <span style={{ color: theme().borderStrong }}>|</span>
+
           <button
             style={toolBtnStyle(false, selectedIds().length === 0)}
             onClick={copySelected}
@@ -3412,6 +4337,13 @@ export default function SvgEditor() {
             title="最背面へ"
           >
             最背面
+          </button>
+          <button
+            style={toolBtnStyle()}
+            onClick={bringSmallShapesToFront}
+            title="小さい図形を前面に自動配置"
+          >
+            小図形を前へ
           </button>
 
           <span style={{ color: theme().borderStrong }}>|</span>
@@ -3557,7 +4489,10 @@ export default function SvgEditor() {
             <input
               type="color"
               value={canvasBg()}
-              onInput={(e) => setCanvasBg(e.currentTarget.value)}
+              onInput={(e) => {
+                pushHistory();
+                setCanvasBg(e.currentTarget.value);
+              }}
               title="キャンバス背景色"
               style={{
                 width: '24px',
@@ -3573,7 +4508,10 @@ export default function SvgEditor() {
               {(preset) => (
                 <button
                   type="button"
-                  onClick={() => setCanvasBg(preset.color)}
+                  onClick={() => {
+                    pushHistory();
+                    setCanvasBg(preset.color);
+                  }}
                   style={{
                     padding: '3px 7px',
                     'font-size': '11px',
@@ -3651,6 +4589,67 @@ export default function SvgEditor() {
             >
               {statusMessage()}
             </div>
+          </Show>
+
+          {/* インラインラベル／テキスト編集バー */}
+          <Show when={editingShape()}>
+            {(es) => (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  position: 'absolute',
+                  top: '50px',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  display: 'flex',
+                  'align-items': 'center',
+                  gap: '8px',
+                  padding: '8px 12px',
+                  'border-radius': '10px',
+                  'background-color': theme().surface,
+                  border: `1px solid ${theme().activeBorder}`,
+                  'box-shadow': '0 10px 24px rgba(0, 0, 0, 0.25)',
+                  'z-index': 25,
+                }}
+              >
+                <span style={{ 'font-size': '11px', 'font-weight': '700', color: theme().activeText }}>
+                  {es().type === 'text' ? 'テキスト編集' : 'ラベル編集'}
+                </span>
+                <input
+                  type="text"
+                  autofocus
+                  value={es().type === 'text' ? es().text || '' : es().label || ''}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === 'Escape') {
+                      setEditingShapeId(null);
+                    }
+                  }}
+                  onInput={(e) => {
+                    const val = e.currentTarget.value;
+                    if (!didMutateInDrag()) {
+                      pushHistory();
+                      setDidMutateInDrag(true);
+                    }
+                    if (es().type === 'text') {
+                      updateShape(es().id, { text: val });
+                    } else {
+                      updateShape(es().id, { label: val });
+                    }
+                  }}
+                  style={{ ...inputStyle(), width: '220px' }}
+                />
+                <button
+                  type="button"
+                  style={toolBtnStyle(true)}
+                  onClick={() => {
+                    setEditingShapeId(null);
+                    setDidMutateInDrag(false);
+                  }}
+                >
+                  完了
+                </button>
+              </div>
+            )}
           </Show>
 
           <div
@@ -3774,23 +4773,27 @@ export default function SvgEditor() {
                                 setSelectedIds([]);
                                 setSelectedConnectorId(conn.id);
                               }}
-                              onDblClick={(e) => {
-                                e.stopPropagation();
-                                if (conn.lineType === 'orthogonal' && conn.waypoints?.length) {
-                                  resetConnectorWaypoints(conn.id);
-                                }
-                              }}
                             />
                             <path
                               d={g().pathD}
                               fill="none"
                               stroke={strokeColor()}
                               stroke-width={isSelected() ? conn.strokeWidth + 1 : conn.strokeWidth}
-                              stroke-linejoin="round"
                               stroke-dasharray={isSelected() ? '6 3' : undefined}
                               style={{ 'pointer-events': 'none' }}
                             />
-                            {renderConnectorMidpointHandles(conn, g().midpoints)}
+                            <Show when={isSelected()}>
+                              <circle
+                                cx={g().midX}
+                                cy={g().midY}
+                                r={6}
+                                fill="#f59e0b"
+                                stroke="#ffffff"
+                                stroke-width={2}
+                                style={{ cursor: 'move' }}
+                                onPointerDown={(e) => handleWaypointDown(e, conn.id)}
+                              />
+                            </Show>
                           </g>
                         )}
                       </Show>
@@ -3798,8 +4801,8 @@ export default function SvgEditor() {
                   }}
                 </For>
 
-                {/* 2. 図形要素 */}
-                <For each={shapes()}>
+                {/* 2. 図形要素（折りたたみレーン内の要素は非表示） */}
+                <For each={shapes().filter((s) => !hiddenShapeIdsByCollapsedLanes().has(s.id))}>
                   {(shape) => {
                     const isSelected = () => selectedIds().includes(shape.id);
                     const isSingleSelected = () =>
@@ -3819,6 +4822,120 @@ export default function SvgEditor() {
 
                     return (
                       <Switch>
+                        <Match when={shape.type === 'lane'}>
+                          {(() => {
+                            const h = () => (shape.collapsed ? LANE_HEADER_HEIGHT : shape.height);
+                            const rx = () => Math.max(0, shape.cornerRadius ?? 8);
+                            return (
+                              <g opacity={shapeOpacity()}>
+                                <rect
+                                  x={shape.x}
+                                  y={shape.y}
+                                  width={shape.width}
+                                  height={h()}
+                                  rx={rx()}
+                                  ry={rx()}
+                                  fill={shape.fill}
+                                  fill-opacity={0.08}
+                                  stroke={shape.borderColor || shape.fill}
+                                  stroke-width={shape.borderWidth ?? 1.5}
+                                  style={{ cursor: 'grab' }}
+                                  onPointerDown={(e) => handleShapePointerDown(e, shape)}
+                                  onDblClick={(e) => handleShapeDoubleClick(e, shape)}
+                                />
+                                <rect
+                                  x={shape.x}
+                                  y={shape.y}
+                                  width={shape.width}
+                                  height={LANE_HEADER_HEIGHT}
+                                  rx={rx()}
+                                  ry={rx()}
+                                  fill={shape.fill}
+                                  style={{ cursor: 'grab' }}
+                                  onPointerDown={(e) => handleShapePointerDown(e, shape)}
+                                  onDblClick={(e) => handleShapeDoubleClick(e, shape)}
+                                />
+                                <text
+                                  x={shape.x + 14}
+                                  y={shape.y + LANE_HEADER_HEIGHT / 2}
+                                  fill={shape.labelColor || '#ffffff'}
+                                  font-size={shape.labelFontSize ?? 13}
+                                  font-weight="bold"
+                                  dominant-baseline="central"
+                                  style={{ 'pointer-events': 'none', 'user-select': 'none' }}
+                                >
+                                  {shape.label || 'スイムレーン'}
+                                </text>
+                                <g
+                                  style={{ cursor: 'pointer' }}
+                                  onPointerDown={(e) => {
+                                    e.stopPropagation();
+                                    toggleLaneCollapse(shape.id);
+                                  }}
+                                >
+                                  <rect
+                                    x={shape.x + shape.width - 28}
+                                    y={shape.y + 6}
+                                    width={20}
+                                    height={20}
+                                    rx={4}
+                                    fill="rgba(255,255,255,0.22)"
+                                  />
+                                  <text
+                                    x={shape.x + shape.width - 18}
+                                    y={shape.y + 16}
+                                    fill="#ffffff"
+                                    font-size="11"
+                                    font-weight="bold"
+                                    text-anchor="middle"
+                                    dominant-baseline="central"
+                                  >
+                                    {shape.collapsed ? '▸' : '▾'}
+                                  </text>
+                                </g>
+                                <Show when={isSelected()}>
+                                  <rect
+                                    x={shape.x - 2}
+                                    y={shape.y - 2}
+                                    width={shape.width + 4}
+                                    height={h() + 4}
+                                    rx={rx() + 2}
+                                    ry={rx() + 2}
+                                    fill="none"
+                                    stroke="#3b82f6"
+                                    stroke-width={2}
+                                    stroke-dasharray="4 2"
+                                    style={{ 'pointer-events': 'none' }}
+                                  />
+                                </Show>
+                                <Show when={isSingleSelected() && !shape.collapsed}>
+                                  <For each={RESIZE_CORNERS}>
+                                    {(c) => {
+                                      const b = bounds();
+                                      const cx = c.key === 'nw' || c.key === 'sw' ? b.minX : b.maxX;
+                                      const cy = c.key === 'nw' || c.key === 'ne' ? b.minY : b.maxY;
+                                      return (
+                                        <rect
+                                          x={cx - 4}
+                                          y={cy - 4}
+                                          width={8}
+                                          height={8}
+                                          rx={2}
+                                          fill="#ffffff"
+                                          stroke="#3b82f6"
+                                          stroke-width={2}
+                                          style={{ cursor: c.cursor }}
+                                          onPointerDown={(e) => handleResizeCornerDown(e, shape, c.key)}
+                                        />
+                                      );
+                                    }}
+                                  </For>
+                                </Show>
+                              </g>
+                            );
+                          })()}
+                        </Match>
+
                         <Match when={shape.type === 'rect'}>
                           <g opacity={shapeOpacity()}>
                             <rect
@@ -3841,7 +4958,9 @@ export default function SvgEditor() {
                               stroke-dasharray={hasBorder() && !isDoubleBorder() ? borderDash() : undefined}
                               style={{ cursor: connectMode() ? 'crosshair' : 'grab' }}
                               onPointerDown={(e) => handleShapePointerDown(e, shape)}
+                              onDblClick={(e) => handleShapeDoubleClick(e, shape)}
                             />
+                            {renderNodeLabelOverlay(shape)}
                             <Show when={isDoubleBorder()}>
                               <rect
                                 x={shape.x + doubleMetrics().inset}
@@ -3917,7 +5036,9 @@ export default function SvgEditor() {
                               stroke-dasharray={hasBorder() && !isDoubleBorder() ? borderDash() : undefined}
                               style={{ cursor: connectMode() ? 'crosshair' : 'grab' }}
                               onPointerDown={(e) => handleShapePointerDown(e, shape)}
+                              onDblClick={(e) => handleShapeDoubleClick(e, shape)}
                             />
+                            {renderNodeLabelOverlay(shape)}
                             <Show when={isDoubleBorder()}>
                               <ellipse
                                 cx={shape.x + shape.width / 2}
@@ -3986,7 +5107,9 @@ export default function SvgEditor() {
                               stroke-dasharray={hasBorder() && !isDoubleBorder() ? borderDash() : undefined}
                               style={{ cursor: connectMode() ? 'crosshair' : 'grab' }}
                               onPointerDown={(e) => handleShapePointerDown(e, shape)}
+                              onDblClick={(e) => handleShapeDoubleClick(e, shape)}
                             />
+                            {renderNodeLabelOverlay(shape)}
                             <Show when={isDoubleBorder()}>
                               <polygon
                                 points={getDiamondPoints(shape, doubleMetrics().inset)}
@@ -4111,6 +5234,7 @@ export default function SvgEditor() {
                                     : 'none',
                             }}
                             onPointerDown={(e) => handleShapePointerDown(e, shape)}
+                            onDblClick={(e) => handleShapeDoubleClick(e, shape)}
                           >
                             {shape.text}
                           </text>
@@ -4168,6 +5292,7 @@ export default function SvgEditor() {
                                               : undefined
                                           }
                                         />
+                                        {renderNodeLabelOverlay(child)}
                                         <Show when={cIsDouble()}>
                                           <rect
                                             x={child.x + cDouble().inset}
@@ -4206,6 +5331,7 @@ export default function SvgEditor() {
                                               : undefined
                                           }
                                         />
+                                        {renderNodeLabelOverlay(child)}
                                         <Show when={cIsDouble()}>
                                           <ellipse
                                             cx={child.x + child.width / 2}
@@ -4239,6 +5365,7 @@ export default function SvgEditor() {
                                               : undefined
                                           }
                                         />
+                                        {renderNodeLabelOverlay(child)}
                                         <Show when={cIsDouble()}>
                                           <polygon
                                             points={getDiamondPoints(child, cDouble().inset)}
@@ -4349,7 +5476,7 @@ export default function SvgEditor() {
                   }}
                 </For>
 
-                {/* 3. 終端位置が「辺」のコネクタ（要素の前面 + 外周交点フィット + 中点折れ点ハンドル + A端・B端エッジ形状） */}
+                {/* 3. 終端位置が「辺」のコネクタ（前面 + ウェイポイントハンドル + ラベルバッジ） */}
                 <For each={connectors().filter((c) => c.anchorMode === 'edge')}>
                   {(conn) => {
                     const geom = () => computeConnectorGeometry(conn);
@@ -4372,19 +5499,12 @@ export default function SvgEditor() {
                                 setSelectedIds([]);
                                 setSelectedConnectorId(conn.id);
                               }}
-                              onDblClick={(e) => {
-                                e.stopPropagation();
-                                if (conn.lineType === 'orthogonal' && conn.waypoints?.length) {
-                                  resetConnectorWaypoints(conn.id);
-                                }
-                              }}
                             />
                             <path
                               d={g().pathD}
                               fill="none"
                               stroke={strokeColor()}
                               stroke-width={isSelected() ? conn.strokeWidth + 1 : conn.strokeWidth}
-                              stroke-linejoin="round"
                               stroke-dasharray={isSelected() ? '6 3' : undefined}
                               style={{ 'pointer-events': 'none' }}
                             />
@@ -4445,8 +5565,59 @@ export default function SvgEditor() {
                               </g>
                             </Show>
 
-                            {/* カギ型（直交）選択時の中点折れ点追加ハンドル */}
-                            {renderConnectorMidpointHandles(conn, g().midpoints)}
+                            {/* コネクタラベルバッジ */}
+                            <Show when={conn.label}>
+                              {(() => {
+                                const badgeW = () => Math.max(28, (conn.label?.length || 1) * 11 + 14);
+                                return (
+                                  <g
+                                    style={{ cursor: 'pointer' }}
+                                    onPointerDown={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedIds([]);
+                                      setSelectedConnectorId(conn.id);
+                                    }}
+                                  >
+                                    <rect
+                                      x={g().midX - badgeW() / 2}
+                                      y={g().midY - 11}
+                                      width={badgeW()}
+                                      height={22}
+                                      rx={11}
+                                      fill={canvasBg()}
+                                      stroke={strokeColor()}
+                                      stroke-width={1.2}
+                                    />
+                                    <text
+                                      x={g().midX}
+                                      y={g().midY}
+                                      fill={strokeColor()}
+                                      font-size="11"
+                                      font-weight="700"
+                                      text-anchor="middle"
+                                      dominant-baseline="central"
+                                      style={{ 'user-select': 'none' }}
+                                    >
+                                      {conn.label}
+                                    </text>
+                                  </g>
+                                );
+                              })()}
+                            </Show>
+
+                            {/* 選択時の経由点（ウェイポイント）ドラッグハンドル */}
+                            <Show when={isSelected()}>
+                              <circle
+                                cx={g().midX}
+                                cy={g().midY - (conn.label ? 18 : 0)}
+                                r={6}
+                                fill="#f59e0b"
+                                stroke="#ffffff"
+                                stroke-width={2}
+                                style={{ cursor: 'move' }}
+                                onPointerDown={(e) => handleWaypointDown(e, conn.id)}
+                              />
+                            </Show>
                           </g>
                         )}
                       </Show>
@@ -4496,7 +5667,7 @@ export default function SvgEditor() {
               アートボード: {CANVAS_WIDTH} × {CANVAS_HEIGHT}px ｜ 要素: {shapes().length}個 ｜ コネクタ: {connectors().length}本
             </div>
             <div>
-              ドラッグで範囲選択 ・ Shift+クリックで複数選択 ・ カギ型線の中点ドラッグで折れ点追加
+              ダブルクリックでラベル編集 ・ オレンジ点で線経由点調整 ・ Ctrl/Cmd+Z で元に戻す
             </div>
           </div>
         </div>
@@ -4542,7 +5713,7 @@ export default function SvgEditor() {
                 }}
               >
                 <div style={{ 'font-size': '22px', 'margin-bottom': '6px', color: theme().textSubtle }}>✦</div>
-                <div>キャンバス上の図形またはコネクタをクリックしてスタイルを編集できます</div>
+                <div>キャンバス上の図形またはコネクタをクリックしてスタイルを編集できます（ダブルクリックでラベル編集）</div>
               </div>
             }
           >
@@ -4551,7 +5722,18 @@ export default function SvgEditor() {
               {(conn) => (
                 <div style={{ display: 'flex', 'flex-direction': 'column', gap: '12px' }}>
                   <div style={sectionCardStyle()}>
-                    <span style={sectionTitleStyle()}>コネクタ形状</span>
+                    <span style={sectionTitleStyle()}>コネクタ形状・ラベル</span>
+
+                    <label style={{ display: 'flex', 'flex-direction': 'column', gap: '4px', 'font-size': '12px' }}>
+                      <span>線ラベル（バッジ表示）</span>
+                      <input
+                        type="text"
+                        style={inputStyle()}
+                        placeholder="例: Yes / No / 送信"
+                        value={conn().label || ''}
+                        onInput={(e) => updateConnector(conn().id, { label: e.currentTarget.value })}
+                      />
+                    </label>
 
                     <label style={{ display: 'flex', 'flex-direction': 'column', gap: '4px', 'font-size': '12px' }}>
                       <span>線タイプ</span>
@@ -4559,9 +5741,11 @@ export default function SvgEditor() {
                         value={conn().lineType}
                         style={inputStyle()}
                         onChange={(e) =>
-                          updateConnector(conn().id, {
-                            lineType: e.currentTarget.value as ConnectorLineType,
-                          })
+                          updateConnector(
+                            conn().id,
+                            { lineType: e.currentTarget.value as ConnectorLineType },
+                            true
+                          )
                         }
                       >
                         <option value="curve">曲線 (Bezier)</option>
@@ -4570,54 +5754,20 @@ export default function SvgEditor() {
                       </select>
                     </label>
 
-                    <Show when={conn().lineType === 'orthogonal'}>
-                      <div
-                        style={{
-                          display: 'flex',
-                          'align-items': 'center',
-                          'justify-content': 'space-between',
-                          gap: '8px',
-                          padding: '6px 8px',
-                          'border-radius': '6px',
-                          'background-color': theme().surfaceAlt,
-                          border: `1px solid ${theme().border}`,
-                          'font-size': '11px',
-                          color: theme().textMuted,
-                        }}
-                      >
-                        <span>
-                          {(conn().waypoints?.length ?? 0) > 0
-                            ? `手動折れ点: ${conn().waypoints!.length}個`
-                            : '中点ハンドルを引いて折れ点追加'}
-                        </span>
-                        <Show when={(conn().waypoints?.length ?? 0) > 0}>
-                          <button
-                            type="button"
-                            onClick={() => resetConnectorWaypoints(conn().id)}
-                            style={{
-                              ...toolBtnStyle(),
-                              padding: '3px 8px',
-                              'font-size': '11px',
-                            }}
-                          >
-                            リセット
-                          </button>
-                        </Show>
-                      </div>
-                    </Show>
-
                     <label style={{ display: 'flex', 'flex-direction': 'column', gap: '4px', 'font-size': '12px' }}>
                       <span>終端アンカー位置</span>
                       <select
                         value={conn().anchorMode}
                         style={inputStyle()}
                         onChange={(e) =>
-                          updateConnector(conn().id, {
-                            anchorMode: e.currentTarget.value as ConnectorAnchorMode,
-                          })
+                          updateConnector(
+                            conn().id,
+                            { anchorMode: e.currentTarget.value as ConnectorAnchorMode },
+                            true
+                          )
                         }
                       >
-                        <option value="edge">辺（前面表示・外周フィット）</option>
+                        <option value="edge">辺（前面表示）</option>
                         <option value="center">中心（背面表示）</option>
                       </select>
                     </label>
@@ -4630,9 +5780,11 @@ export default function SvgEditor() {
                           style={inputStyle()}
                           value={conn().anchorMode === 'edge' ? conn().startEdgeEndType : 'none'}
                           onChange={(e) =>
-                            updateConnector(conn().id, {
-                              startEdgeEndType: e.currentTarget.value as ConnectorEdgeEndType,
-                            })
+                            updateConnector(
+                              conn().id,
+                              { startEdgeEndType: e.currentTarget.value as ConnectorEdgeEndType },
+                              true
+                            )
                           }
                         >
                           <option value="none">なし</option>
@@ -4648,9 +5800,11 @@ export default function SvgEditor() {
                           style={inputStyle()}
                           value={conn().anchorMode === 'edge' ? conn().endEdgeEndType : 'none'}
                           onChange={(e) =>
-                            updateConnector(conn().id, {
-                              endEdgeEndType: e.currentTarget.value as ConnectorEdgeEndType,
-                            })
+                            updateConnector(
+                              conn().id,
+                              { endEdgeEndType: e.currentTarget.value as ConnectorEdgeEndType },
+                              true
+                            )
                           }
                         >
                           <option value="none">なし</option>
@@ -4659,6 +5813,16 @@ export default function SvgEditor() {
                         </select>
                       </label>
                     </div>
+
+                    <Show when={conn().waypoint}>
+                      <button
+                        type="button"
+                        onClick={() => updateConnector(conn().id, { waypoint: null }, true)}
+                        style={{ ...toolBtnStyle(), 'justify-content': 'center' }}
+                      >
+                        経由点 (Waypoint) をリセット
+                      </button>
+                    </Show>
                   </div>
 
                   <div style={sectionCardStyle()}>
@@ -4722,41 +5886,94 @@ export default function SvgEditor() {
               )}
             </Match>
 
-            {/* 複数選択時 */}
+            {/* 複数選択時（整列・等間隔配置＋バルク編集＋グループ化・接続） */}
             <Match when={selectedIds().length > 1}>
-              <div style={sectionCardStyle()}>
-                <span style={sectionTitleStyle()}>複数選択アクション</span>
-                <div style={{ 'font-size': '13px', 'font-weight': '600', color: theme().activeText }}>
-                  {selectedIds().length} 個の要素を選択中
-                </div>
-                <Show when={selectedIds().length === 2}>
-                  <button
-                    type="button"
-                    onClick={connectSelectedTwoShapes}
-                    style={{ ...toolBtnStyle(true), 'justify-content': 'center' }}
-                  >
-                    選択2要素をコネクタ接続
-                  </button>
-                </Show>
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <button
-                    onClick={groupSelected}
-                    style={{ ...toolBtnStyle(), flex: 1, 'justify-content': 'center' }}
-                  >
-                    グループ化
-                  </button>
-                  <Show when={hasSelectedGroup()}>
-                    <button
-                      onClick={ungroupSelected}
-                      style={{ ...toolBtnStyle(), flex: 1, 'justify-content': 'center' }}
-                    >
-                      解除
+              <div style={{ display: 'flex', 'flex-direction': 'column', gap: '12px' }}>
+                <div style={sectionCardStyle()}>
+                  <span style={sectionTitleStyle()}>整列・等間隔配置</span>
+                  <div style={{ display: 'grid', 'grid-template-columns': 'repeat(3, 1fr)', gap: '5px' }}>
+                    <button style={{ ...toolBtnStyle(), 'justify-content': 'center', padding: '5px 4px' }} onClick={() => alignSelectedShapes('left')}>
+                      左揃え
                     </button>
+                    <button style={{ ...toolBtnStyle(), 'justify-content': 'center', padding: '5px 4px' }} onClick={() => alignSelectedShapes('centerX')}>
+                      左右中央
+                    </button>
+                    <button style={{ ...toolBtnStyle(), 'justify-content': 'center', padding: '5px 4px' }} onClick={() => alignSelectedShapes('right')}>
+                      右揃え
+                    </button>
+                    <button style={{ ...toolBtnStyle(), 'justify-content': 'center', padding: '5px 4px' }} onClick={() => alignSelectedShapes('top')}>
+                      上揃え
+                    </button>
+                    <button style={{ ...toolBtnStyle(), 'justify-content': 'center', padding: '5px 4px' }} onClick={() => alignSelectedShapes('centerY')}>
+                      上下中央
+                    </button>
+                    <button style={{ ...toolBtnStyle(), 'justify-content': 'center', padding: '5px 4px' }} onClick={() => alignSelectedShapes('bottom')}>
+                      下揃え
+                    </button>
+                  </div>
+                  <Show when={selectedIds().length >= 3}>
+                    <div style={{ display: 'grid', 'grid-template-columns': '1fr 1fr', gap: '5px' }}>
+                      <button style={{ ...toolBtnStyle(), 'justify-content': 'center' }} onClick={() => alignSelectedShapes('distH')}>
+                        水平等間隔
+                      </button>
+                      <button style={{ ...toolBtnStyle(), 'justify-content': 'center' }} onClick={() => alignSelectedShapes('distV')}>
+                        垂直等間隔
+                      </button>
+                    </div>
                   </Show>
                 </div>
-                <p style={{ 'font-size': '11px', color: theme().textMuted, margin: 0, 'line-height': '1.5' }}>
-                  選択中のいずれかの要素をドラッグすると、まとめて移動できます。
-                </p>
+
+                <div style={sectionCardStyle()}>
+                  <span style={sectionTitleStyle()}>複数選択アクション</span>
+                  <div style={{ 'font-size': '13px', 'font-weight': '600', color: theme().activeText }}>
+                    {selectedIds().length} 個の要素を選択中
+                  </div>
+                  <Show when={selectedIds().length === 2}>
+                    <button
+                      type="button"
+                      onClick={connectSelectedTwoShapes}
+                      style={{ ...toolBtnStyle(true), 'justify-content': 'center' }}
+                    >
+                      選択2要素をコネクタ接続
+                    </button>
+                  </Show>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <button
+                      onClick={groupSelected}
+                      style={{ ...toolBtnStyle(), flex: 1, 'justify-content': 'center' }}
+                    >
+                      グループ化
+                    </button>
+                    <Show when={hasSelectedGroup()}>
+                      <button
+                        onClick={ungroupSelected}
+                        style={{ ...toolBtnStyle(), flex: 1, 'justify-content': 'center' }}
+                      >
+                        解除
+                      </button>
+                    </Show>
+                  </div>
+                </div>
+
+                <div style={sectionCardStyle()}>
+                  <span style={sectionTitleStyle()}>一括スタイル変更</span>
+                  <div>
+                    <div style={{ 'font-size': '11px', color: theme().textMuted, 'margin-bottom': '4px' }}>
+                      一括塗りつぶし / 線色
+                    </div>
+                    {renderColorPalette('#3b82f6', (hex) =>
+                      updateSelectedShapesBulk({ fill: hex, fillType: 'solid' })
+                    )}
+                  </div>
+                  <div>
+                    <div style={{ 'font-size': '11px', color: theme().textMuted, 'margin-bottom': '4px' }}>
+                      一括枠線色
+                    </div>
+                    {renderColorPalette(DEFAULT_BORDER_COLOR, (hex) =>
+                      updateSelectedShapesBulk({ borderEnabled: true, borderColor: hex })
+                    )}
+                  </div>
+                </div>
               </div>
             </Match>
 
@@ -4800,7 +6017,14 @@ export default function SvgEditor() {
                       </div>
                     </Show>
 
-                    <Show when={shape().type === 'rect' || shape().type === 'ellipse' || shape().type === 'diamond'}>
+                    <Show
+                      when={
+                        shape().type === 'rect' ||
+                        shape().type === 'ellipse' ||
+                        shape().type === 'diamond' ||
+                        shape().type === 'lane'
+                      }
+                    >
                       <div style={{ display: 'grid', 'grid-template-columns': '1fr 1fr', gap: '8px', 'font-size': '12px' }}>
                         <label style={{ display: 'flex', 'flex-direction': 'column', gap: '3px', 'min-width': '0' }}>
                           <span style={{ 'font-size': '11px', color: theme().textMuted }}>幅 (W)</span>
@@ -4823,13 +6047,16 @@ export default function SvgEditor() {
                             type="number"
                             min="10"
                             max="460"
+                            disabled={Boolean(shape().collapsed)}
                             style={inputStyle()}
                             value={Math.round(shape().height)}
-                            onInput={(e) =>
+                            onInput={(e) => {
+                              const nextH = Math.max(10, Number(e.currentTarget.value) || 10);
                               updateShape(shape().id, {
-                                height: Math.max(10, Number(e.currentTarget.value) || 10),
-                              })
-                            }
+                                height: nextH,
+                                expandedHeight: shape().type === 'lane' ? nextH : shape().expandedHeight,
+                              });
+                            }}
                           />
                         </label>
                       </div>
@@ -4893,6 +6120,9 @@ export default function SvgEditor() {
                     </Show>
                   </div>
 
+                  {/* 図形内ラベル */}
+                  {renderNodeLabelControls(shape())}
+
                   {/* テキスト専用プロパティ */}
                   <Show when={shape().type === 'text'}>
                     <div style={sectionCardStyle()}>
@@ -4914,7 +6144,7 @@ export default function SvgEditor() {
                             style={inputStyle()}
                             value={shape().fontFamily || 'sans-serif'}
                             onChange={(e) =>
-                              updateShape(shape().id, { fontFamily: e.currentTarget.value })
+                              updateShape(shape().id, { fontFamily: e.currentTarget.value }, true)
                             }
                           >
                             <For each={FONT_OPTIONS}>
@@ -4942,9 +6172,11 @@ export default function SvgEditor() {
                         <button
                           type="button"
                           onClick={() =>
-                            updateShape(shape().id, {
-                              fontWeight: shape().fontWeight === 'bold' ? 'normal' : 'bold',
-                            })
+                            updateShape(
+                              shape().id,
+                              { fontWeight: shape().fontWeight === 'bold' ? 'normal' : 'bold' },
+                              true
+                            )
                           }
                           style={{
                             ...toolBtnStyle(shape().fontWeight === 'bold'),
@@ -4958,9 +6190,11 @@ export default function SvgEditor() {
                         <button
                           type="button"
                           onClick={() =>
-                            updateShape(shape().id, {
-                              fontStyle: shape().fontStyle === 'italic' ? 'normal' : 'italic',
-                            })
+                            updateShape(
+                              shape().id,
+                              { fontStyle: shape().fontStyle === 'italic' ? 'normal' : 'italic' },
+                              true
+                            )
                           }
                           style={{
                             ...toolBtnStyle(shape().fontStyle === 'italic'),
@@ -4993,7 +6227,7 @@ export default function SvgEditor() {
                             return (
                               <button
                                 type="button"
-                                onClick={() => updateShape(shape().id, { textAlign: al.value })}
+                                onClick={() => updateShape(shape().id, { textAlign: al.value }, true)}
                                 style={{
                                   padding: '3px 8px',
                                   'font-size': '11px',
@@ -5034,7 +6268,7 @@ export default function SvgEditor() {
                     {renderShapeFillControls(shape())}
                   </Show>
 
-                  <Show when={shape().type !== 'line'}>
+                  <Show when={shape().type !== 'line' && shape().type !== 'lane'}>
                     {renderShapeBorderControls(shape())}
                   </Show>
 
@@ -5065,51 +6299,46 @@ export default function SvgEditor() {
             onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
-              'max-width': '680px',
+              'max-width': '720px',
               'background-color': theme().surface,
-              color: theme().text,
               border: `1px solid ${theme().border}`,
               'border-radius': '12px',
+              'box-shadow': '0 20px 45px rgba(0, 0, 0, 0.45)',
               padding: '18px',
-              'box-shadow': '0 20px 40px rgba(0, 0, 0, 0.4)',
               display: 'flex',
               'flex-direction': 'column',
               gap: '12px',
             }}
           >
-            <div style={{ display: 'flex', 'align-items': 'center', 'justify-content': 'space-between' }}>
-              <h3 style={{ margin: 0, 'font-size': '15px', 'font-weight': '700' }}>
-                SVGコード出力
+            <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center' }}>
+              <h3 style={{ margin: 0, 'font-size': '15px', 'font-weight': '700', color: theme().text }}>
+                生成された SVG コード
               </h3>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button style={toolBtnStyle(true)} onClick={copySvgCodeToClipboard}>
                   コードをコピー
-                </button>
-                <button style={toolBtnStyle()} onClick={exportSvgFile}>
-                  SVGダウンロード
                 </button>
                 <button style={toolBtnStyle()} onClick={() => setShowSvgModal(false)}>
                   閉じる
                 </button>
               </div>
             </div>
-            <textarea
-              readOnly
-              value={generateSvgCode()}
-              rows={16}
+            <pre
               style={{
-                width: '100%',
-                'box-sizing': 'border-box',
-                'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                'font-size': '12px',
-                padding: '12px',
-                'border-radius': '8px',
-                border: `1px solid ${theme().borderStrong}`,
-                'background-color': '#090d16',
+                margin: 0,
+                padding: '14px',
+                'background-color': '#0b1120',
                 color: '#e2e8f0',
+                'border-radius': '8px',
+                'font-size': '12px',
                 'line-height': '1.5',
+                'max-height': '420px',
+                overflow: 'auto',
+                'font-family': "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
               }}
-            />
+            >
+              {generateSvgCode()}
+            </pre>
           </div>
         </div>
       </Show>

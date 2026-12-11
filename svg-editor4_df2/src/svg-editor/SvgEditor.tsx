@@ -44,7 +44,6 @@ import { createDiagramPreset } from './presets';
 import { generateSvgCode, parseJsonToShapes, parseSvgToShapes } from './serializer';
 import { getEditorTheme } from './styles';
 import AppHeader from './components/AppHeader';
-import ToolbarHeader from './components/ToolbarHeader';
 import Toolbar1 from './components/Toolbar1';
 import Toolbar2 from './components/Toolbar2';
 import SubToolbar from './components/SubToolbar';

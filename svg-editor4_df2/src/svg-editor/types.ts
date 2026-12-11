@@ -63,7 +63,15 @@ export interface Shape {
 export type ConnectorLineType = 'curve' | 'orthogonal' | 'straight';
 export type ConnectorAnchorMode = 'center' | 'edge';
 export type ConnectorPort = 'auto' | 'top' | 'right' | 'bottom' | 'left';
-export type ConnectorEdgeEndType = 'none' | 'arrow' | 'triangle';
+export type ConnectorStrokeStyle = 'solid' | 'dashed' | 'dotted';
+export type ConnectorEdgeEndType =
+  | 'none'
+  | 'arrow'
+  | 'triangle'
+  | 'hollow-triangle'
+  | 'diamond'
+  | 'hollow-diamond'
+  | 'circle';
 
 export interface Connector {
   id: string;
@@ -77,10 +85,17 @@ export interface Connector {
   endEdgeEndType: ConnectorEdgeEndType;
   stroke: string;
   strokeWidth: number;
+  strokeStyle?: ConnectorStrokeStyle;
+  cornerRadius?: number;
+  bridgeCrossings?: boolean;
   opacity?: number;
   label?: string;
+  labelOffsetX?: number;
+  labelOffsetY?: number;
+  labelFontSize?: number;
   waypoint?: { x: number; y: number } | null;
 }
+
 
 
 export interface HistorySnapshot {
@@ -130,12 +145,15 @@ export interface ConnectorGeometryResult {
   endY: number;
   midX: number;
   midY: number;
+  labelX: number;
+  labelY: number;
   pathD: string;
   startTipAngleDeg: number;
   endTipAngleDeg: number;
   effectiveStartEndType: ConnectorEdgeEndType;
   effectiveEndEdgeType: ConnectorEdgeEndType;
 }
+
 
 export interface EditorTheme {
   appBg: string;

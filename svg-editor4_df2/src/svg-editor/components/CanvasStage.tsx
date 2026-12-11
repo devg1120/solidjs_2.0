@@ -70,6 +70,79 @@ export interface CanvasStageProps {
   onInlineEditFinish: () => void;
 }
 
+
+// CanvasStage.tsx 内のヘルパーコンポーネント
+const renderConnectorCap = (
+  endType: ConnectorEdgeEndType,
+  x: number,
+  y: number,
+  angleDeg: number,
+  strokeColor: string,
+  fillBg: string,
+  strokeWidth: number
+) => {
+  if (endType === 'none') return null;
+  const s = Math.max(8, strokeWidth * 3.8 + 4);
+  const sw = Math.max(1.8, strokeWidth);
+  return (
+    <g
+      transform={`translate(${fmtNum(x)}, ${fmtNum(y)}) rotate(${fmtNum(angleDeg)})`}
+      style={{ 'pointer-events': 'none' }}
+    >
+      <Switch>
+        <Match when={endType === 'arrow'}>
+          <path
+            d={`M ${fmtNum(-s)} ${fmtNum(-s * 0.65)} L 0 0 L ${fmtNum(-s)} ${fmtNum(s * 0.65)}`}
+            fill="none"
+            stroke={strokeColor}
+            stroke-width={sw}
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </Match>
+        <Match when={endType === 'triangle'}>
+          <polygon
+            points={`0,0 ${fmtNum(-s * 1.15)},${fmtNum(-s * 0.65)} ${fmtNum(-s * 1.15)},${fmtNum(s * 0.65)}`}
+            fill={strokeColor}
+          />
+        </Match>
+        <Match when={endType === 'hollow-triangle'}>
+          <polygon
+            points={`0,0 ${fmtNum(-s * 1.2)},${fmtNum(-s * 0.68)} ${fmtNum(-s * 1.2)},${fmtNum(s * 0.68)}`}
+            fill={fillBg}
+            stroke={strokeColor}
+            stroke-width={sw}
+            stroke-linejoin="round"
+          />
+        </Match>
+        <Match when={endType === 'diamond'}>
+          <polygon
+            points={`0,0 ${fmtNum(-s * 0.75)},${fmtNum(-s * 0.52)} ${fmtNum(-s * 1.5)},0 ${fmtNum(-s * 0.75)},${fmtNum(s * 0.52)}`}
+            fill={strokeColor}
+          />
+        </Match>
+        <Match when={endType === 'hollow-diamond'}>
+          <polygon
+            points={`0,0 ${fmtNum(-s * 0.75)},${fmtNum(-s * 0.52)} ${fmtNum(-s * 1.5)},0 ${fmtNum(-s * 0.75)},${fmtNum(s * 0.52)}`}
+            fill={fillBg}
+            stroke={strokeColor}
+            stroke-width={sw}
+            stroke-linejoin="round"
+          />
+        </Match>
+        <Match when={endType === 'circle'}>
+          <circle
+            cx={fmtNum(-s * 0.5)}
+            cy={0}
+            r={fmtNum(s * 0.45)}
+            fill={strokeColor}
+          />
+        </Match>
+      </Switch>
+    </g>
+  );
+};
+
 export default function CanvasStage(props: CanvasStageProps) {
   const hiddenShapeIds = () => getHiddenShapeIdsByCollapsedLanes(props.shapes);
 
@@ -1197,7 +1270,56 @@ export default function CanvasStage(props: CanvasStageProps) {
                 );
               }}
             </Show>
+
+<Show when={props.editingConnector}>
+  {(ec) => {
+    const geom = () => computeConnectorGeometry(ec(), props.shapes, props.connectors);
+    return (
+      <Show when={geom()}>
+        {(g) => (
+          <foreignObject
+            x={g().labelX - 90}
+            y={g().labelY - 16}
+            width={180}
+            height={32}
+          >
+            <input
+              ref={(el) => setTimeout(() => { el.focus(); el.select(); }, 0)}
+              type="text"
+              value={ec().label || ''}
+              placeholder="ラベルを入力..."
+              onInput={(e) => props.onConnectorInlineEditInput(ec(), e.currentTarget.value)}
+              onBlur={() => props.onConnectorInlineEditFinish()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === 'Escape') {
+                  e.preventDefault();
+                  props.onConnectorInlineEditFinish();
+                }
+              }}
+              style={{
+                width: '100%',
+                height: '28px',
+                'border-radius': '14px',
+                border: '2px solid #3b82f6',
+                'background-color': props.canvasBg,
+                color: ec().stroke,
+                'font-size': `${ec().labelFontSize ?? 11}px`,
+                'font-weight': '700',
+                'text-align': 'center',
+                outline: 'none',
+                padding: '0 10px',
+                'box-sizing': 'border-box',
+              }}
+            />
+          </foreignObject>
+        )}
+      </Show>
+    );
+  }}
+</Show>
+
           </svg>
+
         </div>
       </div>
 

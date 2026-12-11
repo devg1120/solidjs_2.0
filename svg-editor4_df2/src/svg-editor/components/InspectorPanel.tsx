@@ -770,7 +770,53 @@ export default function InspectorPanel(props: InspectorPanelProps) {
                     onInput={(e) => props.onUpdateConnector(conn().id, { label: e.currentTarget.value })}
                   />
                 </label>
-
+<Show when={conn().label}>
+  <div style={{ display: 'grid', 'grid-template-columns': '1fr 1fr 1fr', gap: '6px' }}>
+    <label style={{ display: 'flex', 'flex-direction': 'column', gap: '3px', 'font-size': '11px' }}>
+      <span>文字サイズ</span>
+      <input
+        type="number"
+        min="9"
+        max="24"
+        style={inputStyle()}
+        value={conn().labelFontSize ?? 11}
+        onInput={(e) =>
+          props.onUpdateConnector(conn().id, {
+            labelFontSize: Math.max(9, Math.min(24, Number(e.currentTarget.value) || 11)),
+          })
+        }
+      />
+    </label>
+    <label style={{ display: 'flex', 'flex-direction': 'column', gap: '3px', 'font-size': '11px' }}>
+      <span>位置 X</span>
+      <input
+        type="number"
+        step="5"
+        style={inputStyle()}
+        value={conn().labelOffsetX ?? 0}
+        onInput={(e) =>
+          props.onUpdateConnector(conn().id, {
+            labelOffsetX: Number(e.currentTarget.value) || 0,
+          })
+        }
+      />
+    </label>
+    <label style={{ display: 'flex', 'flex-direction': 'column', gap: '3px', 'font-size': '11px' }}>
+      <span>位置 Y</span>
+      <input
+        type="number"
+        step="5"
+        style={inputStyle()}
+        value={conn().labelOffsetY ?? 0}
+        onInput={(e) =>
+          props.onUpdateConnector(conn().id, {
+            labelOffsetY: Number(e.currentTarget.value) || 0,
+          })
+        }
+      />
+    </label>
+  </div>
+</Show>
                 <label style={{ display: 'flex', 'flex-direction': 'column', gap: '4px', 'font-size': '12px' }}>
                   <span>線タイプ</span>
                   <select
@@ -892,9 +938,13 @@ export default function InspectorPanel(props: InspectorPanelProps) {
                         )
                       }
                     >
-                      <option value="none">なし</option>
-                      <option value="arrow">矢</option>
-                      <option value="triangle">三角</option>
+<option value="none">なし</option>
+<option value="arrow">矢印 (開)</option>
+<option value="triangle">三角 (塗り)</option>
+<option value="hollow-triangle">白抜き三角 (継承)</option>
+<option value="diamond">ひし形 (塗り)</option>
+<option value="hollow-diamond">白抜きひし形 (集約)</option>
+<option value="circle">丸 (Circle)</option>
                     </select>
                   </label>
 
@@ -920,9 +970,13 @@ export default function InspectorPanel(props: InspectorPanelProps) {
                         )
                       }
                     >
-                      <option value="none">なし</option>
-                      <option value="arrow">矢</option>
-                      <option value="triangle">三角</option>
+<option value="none">なし</option>
+<option value="arrow">矢印 (開)</option>
+<option value="triangle">三角 (塗り)</option>
+<option value="hollow-triangle">白抜き三角 (継承)</option>
+<option value="diamond">ひし形 (塗り)</option>
+<option value="hollow-diamond">白抜きひし形 (集約)</option>
+<option value="circle">丸 (Circle)</option>
                     </select>
                   </label>
                 </div>
@@ -940,6 +994,59 @@ export default function InspectorPanel(props: InspectorPanelProps) {
 
               <div style={cardStyle()}>
                 <span style={titleStyle()}>コネクタスタイル</span>
+		
+<div style={{ display: 'grid', 'grid-template-columns': '1fr 1fr', gap: '8px' }}>
+  <label style={{ display: 'flex', 'flex-direction': 'column', gap: '4px', 'font-size': '12px' }}>
+    <span>線種</span>
+    <select
+      style={inputStyle()}
+      value={conn().strokeStyle ?? 'solid'}
+      onChange={(e) =>
+        props.onUpdateConnector(
+          conn().id,
+          { strokeStyle: e.currentTarget.value as ConnectorStrokeStyle },
+          true
+        )
+      }
+    >
+      <option value="solid">実線</option>
+      <option value="dashed">破線</option>
+      <option value="dotted">点線</option>
+    </select>
+  </label>
+
+  <Show when={conn().lineType === 'orthogonal'}>
+    <label style={{ display: 'flex', 'flex-direction': 'column', gap: '4px', 'font-size': '12px' }}>
+      <span>角丸半径</span>
+      <input
+        type="number"
+        min="0"
+        max="32"
+        step="2"
+        style={inputStyle()}
+        value={conn().cornerRadius ?? 0}
+        onInput={(e) =>
+          props.onUpdateConnector(conn().id, {
+            cornerRadius: Math.max(0, Math.min(32, Number(e.currentTarget.value) || 0)),
+          })
+        }
+      />
+    </label>
+  </Show>
+</div>
+
+<Show when={conn().lineType !== 'curve'}>
+  <label style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'font-size': '12px', cursor: 'pointer' }}>
+    <input
+      type="checkbox"
+      checked={Boolean(conn().bridgeCrossings)}
+      onChange={(e) =>
+        props.onUpdateConnector(conn().id, { bridgeCrossings: e.currentTarget.checked }, true)
+      }
+    />
+    <span>交差箇所にブリッジ（飛び越し）を表示</span>
+  </label>
+</Show>
                 {renderColorPalette(conn().stroke, (hex) =>
                   props.onUpdateConnector(conn().id, { stroke: hex })
                 )}

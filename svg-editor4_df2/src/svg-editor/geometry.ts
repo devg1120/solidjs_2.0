@@ -3,8 +3,10 @@ import type {
   Connector,
   ConnectorEdgeEndType,
   ConnectorGeometryResult,
+  ConnectorPort,
   EdgePointResult,
   Shape,
+  ShapeBorderStyle,
 } from './types';
 import {
   DEFAULT_BORDER_STYLE,
@@ -209,7 +211,6 @@ export const getShapePortPoint = (
     return { x: bounds.minX, y: center.y, nx: -1, ny: 0 };
   }
 
-  // diamond 形状の auto 時は4頂点（上下左右）にスナップさせると直交線が見やすい
   if (shape.type === 'diamond') {
     const candidates: EdgePointResult[] = [
       { x: center.x, y: bounds.minY, nx: 0, ny: -1 },
@@ -232,8 +233,13 @@ export const getShapePortPoint = (
   return getRectEdgePointToward(bounds, targetX, targetY);
 };
 
+interface Pt {
+  x: number;
+  y: number;
+}
+
 interface OrthoRouteResult {
-  points: Array<{ x: number; y: number }>;
+  points: Pt[];
   handleX: number;
   handleY: number;
   startTipAngleRad: number;
@@ -254,7 +260,6 @@ const buildOrthogonalPoints = (
   isSelfLoop: boolean
 ): OrthoRouteResult => {
   const STUB = 24;
-  // 法線が未確定な場合（centerモードなど）のフォールバック
   const sNx = startNx === 0 && startNy === 0 ? (endX >= startX ? 1 : -1) : startNx;
   const sNy = startNx === 0 && startNy === 0 ? 0 : startNy;
   const eNx = endNx === 0 && endNy === 0 ? (startX >= endX ? 1 : -1) : endNx;
@@ -265,10 +270,9 @@ const buildOrthogonalPoints = (
   const sStub = { x: startX + sNx * STUB, y: startY + sNy * STUB };
   const eStub = { x: endX + eNx * STUB, y: endY + eNy * STUB };
 
-  let pts: Array<{ x: number; y: number }> = [];
+  let pts: Pt[] = [];
 
   if (waypoint) {
-    // 経由点を通るスタブ付き直交ルート
     if (Math.abs(sNx) > 0 && Math.abs(eNx) > 0) {
       pts = [
         p0,
@@ -309,7 +313,6 @@ const buildOrthogonalPoints = (
     const out1 = { x: startX + sNx * loopOut, y: startY + sNy * loopOut };
     const out2 = { x: endX + eNx * loopOut, y: endY + eNy * loopOut };
     if (sNx === eNx && sNy === eNy) {
-      // 同一ポートからの自己ループ
       const sideShift = 28;
       const pA = { x: out1.x + (sNy !== 0 ? sideShift : 0), y: out1.y + (sNx !== 0 ? sideShift : 0) };
       const pB = { x: startX + (sNy !== 0 ? sideShift : 0), y: startY + (sNx !== 0 ? sideShift : 0) };
@@ -320,7 +323,6 @@ const buildOrthogonalPoints = (
       pts = [p0, out1, corner, out2, pEnd];
     }
   } else if (Math.abs(sNx) > 0 && Math.abs(eNx) > 0) {
-    // 水平出発 → 水平到着
     const facing = (endX - startX) * sNx > STUB * 2 && sNx === -eNx;
     if (facing) {
       const midX = (startX + endX) / 2 + parallelOffset * 0.6;
@@ -330,7 +332,6 @@ const buildOrthogonalPoints = (
       pts = [p0, sStub, { x: sStub.x, y: midY }, { x: eStub.x, y: midY }, eStub, pEnd];
     }
   } else if (Math.abs(sNy) > 0 && Math.abs(eNy) > 0) {
-    // 垂直出発 → 垂直到着
     const facing = (endY - startY) * sNy > STUB * 2 && sNy === -eNy;
     if (facing) {
       const midY = (startY + endY) / 2 + parallelOffset * 0.6;
@@ -340,7 +341,6 @@ const buildOrthogonalPoints = (
       pts = [p0, sStub, { x: midX, y: sStub.y }, { x: midX, y: eStub.y }, eStub, pEnd];
     }
   } else if (Math.abs(sNx) > 0 && Math.abs(eNy) > 0) {
-    // 水平出発 → 垂直到着
     const canSimpleL = (endX - startX) * sNx >= STUB && (startY - endY) * eNy >= STUB;
     if (canSimpleL) {
       pts = [p0, { x: endX, y: startY }, pEnd];
@@ -348,7 +348,6 @@ const buildOrthogonalPoints = (
       pts = [p0, sStub, { x: sStub.x, y: eStub.y }, eStub, pEnd];
     }
   } else {
-    // 垂直出発 → 水平到着
     const canSimpleL = (endY - startY) * sNy >= STUB && (startX - endX) * eNx >= STUB;
     if (canSimpleL) {
       pts = [p0, { x: startX, y: endY }, pEnd];
@@ -357,8 +356,7 @@ const buildOrthogonalPoints = (
     }
   }
 
-  // 連続する重複点を除去
-  const cleaned: Array<{ x: number; y: number }> = [];
+  const cleaned: Pt[] = [];
   for (const pt of pts) {
     const prev = cleaned[cleaned.length - 1];
     if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) > 0.5) {
@@ -372,7 +370,6 @@ const buildOrthogonalPoints = (
   const startTipAngleRad = Math.atan2(p0.y - firstNext.y, p0.x - firstNext.x);
   const endTipAngleRad = Math.atan2(pEnd.y - lastPrev.y, pEnd.x - lastPrev.x);
 
-  // 中央ハンドル位置を算出
   let handleX = (startX + endX) / 2;
   let handleY = (startY + endY) / 2;
   if (waypoint) {
@@ -404,334 +401,6 @@ export const getParallelOffsetForConnector = (
   const sign = conn.fromId < conn.toId ? 1 : -1;
   return centeredIdx * 24 * sign;
 };
-
-export const computeConnectorGeometry = (
-  conn: Connector,
-  allShapes: Shape[],
-  allConnectors: Connector[]
-): ConnectorGeometryResult | null => {
-  const hiddenSet = getHiddenShapeIdsByCollapsedLanes(allShapes);
-  if (hiddenSet.has(conn.fromId) || hiddenSet.has(conn.toId)) return null;
-
-  const fromShape = allShapes.find((s) => s.id === conn.fromId);
-  const toShape = allShapes.find((s) => s.id === conn.toId);
-  if (!fromShape || !toShape) return null;
-
-  const fromBounds = getShapeBounds(fromShape);
-  const toBounds = getShapeBounds(toShape);
-  const fromCenter = getBoundsCenter(fromBounds);
-  const toCenter = getBoundsCenter(toBounds);
-
-  const aimFrom = conn.waypoint ?? toCenter;
-  const aimTo = conn.waypoint ?? fromCenter;
-
-  let startX = fromCenter.x;
-  let startY = fromCenter.y;
-  let endX = toCenter.x;
-  let endY = toCenter.y;
-  let startNx = 0;
-  let startNy = 0;
-  let endNx = 0;
-  let endNy = 0;
-
-const isSelfLoop = conn.fromId === conn.toId;
-
-  if (conn.anchorMode === 'edge') {
-    const defaultFromPort: ConnectorPort = isSelfLoop ? (conn.fromPort ?? 'top') : (conn.fromPort ?? 'auto');
-    const defaultToPort: ConnectorPort = isSelfLoop ? (conn.toPort ?? 'right') : (conn.toPort ?? 'auto');
-    const p1 = getShapePortPoint(fromShape, fromBounds, defaultFromPort, aimFrom.x, aimFrom.y);
-    const p2 = getShapePortPoint(toShape, toBounds, defaultToPort, aimTo.x, aimTo.y);
-    startX = p1.x;
-    startY = p1.y;
-    startNx = p1.nx;
-    startNy = p1.ny;
-    endX = p2.x;
-    endY = p2.y;
-    endNx = p2.nx;
-    endNy = p2.ny;
-  }
-
-  const parallelOffset = conn.waypoint ? 0 : getParallelOffsetForConnector(conn, allConnectors);
-  const lineDx = endX - startX;
-  const lineDy = endY - startY;
-  const lineLen = Math.max(1, Math.hypot(lineDx, lineDy));
-  const perpX = (-lineDy / lineLen) * parallelOffset;
-  const perpY = (lineDx / lineLen) * parallelOffset;
-
-  if (parallelOffset !== 0) {
-    startX += perpX * 0.45;
-    startY += perpY * 0.45;
-    endX += perpX * 0.45;
-    endY += perpY * 0.45;
-  }
-
-  let pathD = '';
-  let startTipAngleRad = Math.atan2(startY - endY, startX - endX);
-  let endTipAngleRad = Math.atan2(endY - startY, endX - startX);
-  let handleX = (startX + endX) / 2 + perpX;
-  let handleY = (startY + endY) / 2 + perpY;
-
-const crossSegments: Array<[Pt, Pt]> = [];
-  if (conn.bridgeCrossings && conn.lineType !== 'curve') {
-    for (const other of allConnectors) {
-      if (other.id === conn.id) continue;
-      const segPts = getConnectorPolylineSegments(other, allShapes, allConnectors, 1);
-      if (!segPts) continue;
-      for (let i = 0; i < segPts.length - 1; i++) {
-        crossSegments.push([segPts[i], segPts[i + 1]]);
-      }
-    }
-  }
-
-  if (conn.waypoint) {
-    const wx = conn.waypoint.x;
-    const wy = conn.waypoint.y;
-    handleX = wx;
-    handleY = wy;
-
-    if (conn.lineType === 'straight') {
-      //pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} L ${fmtNum(wx)} ${fmtNum(wy)} L ${fmtNum(endX)} ${fmtNum(endY)}`;
-const straightPts = conn.waypoint
-  ? [{ x: startX, y: startY }, { x: conn.waypoint.x, y: conn.waypoint.y }, { x: endX, y: endY }]
-  : [{ x: startX, y: startY }, { x: endX, y: endY }];
-pathD = buildPolylinePath(straightPts, 0, crossSegments);
-
-      startTipAngleRad = Math.atan2(startY - wy, startX - wx);
-      endTipAngleRad = Math.atan2(endY - wy, endX - wx);
-    } else if (conn.lineType === 'orthogonal') {
-    const ortho = buildOrthogonalPoints(
-      startX,
-      startY,
-      startNx,
-      startNy,
-      endX,
-      endY,
-      endNx,
-      endNy,
-      conn.waypoint,
-      parallelOffset,
-      isSelfLoop
-    );
-    //pathD = ortho.points
-    //  .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${fmtNum(pt.x)} ${fmtNum(pt.y)}`)
-    //  .join(' ');
-
-pathD = buildPolylinePath(ortho.points, conn.cornerRadius ?? 0, crossSegments);
-    startTipAngleRad = ortho.startTipAngleRad;
-    endTipAngleRad = ortho.endTipAngleRad;
-    handleX = ortho.handleX;
-    handleY = ortho.handleY;
-    } else {
-      pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} Q ${fmtNum(wx)} ${fmtNum(wy)}, ${fmtNum(endX)} ${fmtNum(endY)}`;
-      startTipAngleRad = Math.atan2(startY - wy, startX - wx);
-      endTipAngleRad = Math.atan2(endY - wy, endX - wx);
-    }
-  } else if (conn.lineType === 'straight') {
-    if (parallelOffset !== 0) {
-      pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} Q ${fmtNum(handleX)} ${fmtNum(handleY)}, ${fmtNum(endX)} ${fmtNum(endY)}`;
-      startTipAngleRad = Math.atan2(startY - handleY, startX - handleX);
-      endTipAngleRad = Math.atan2(endY - handleY, endX - handleX);
-    } else {
-      pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} L ${fmtNum(endX)} ${fmtNum(endY)}`;
-      startTipAngleRad = Math.atan2(startY - endY, startX - endX);
-      endTipAngleRad = Math.atan2(endY - startY, endX - startX);
-    }
-  } else if (conn.lineType === 'curve') {
-    const dist = Math.hypot(endX - startX, endY - startY);
-    const curveOffset = Math.max(30, Math.min(120, dist * 0.4));
-
-    const c1x =
-      (conn.anchorMode === 'edge'
-        ? startX + startNx * curveOffset
-        : startX + (endX - startX) * 0.35) + perpX;
-    const c1y =
-      (conn.anchorMode === 'edge'
-        ? startY + startNy * curveOffset
-        : startY - 30) + perpY;
-
-    const c2x =
-      (conn.anchorMode === 'edge'
-        ? endX + endNx * curveOffset
-        : startX + (endX - startX) * 0.65) + perpX;
-    const c2y =
-      (conn.anchorMode === 'edge'
-        ? endY + endNy * curveOffset
-        : endY - 30) + perpY;
-
-    pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} C ${fmtNum(c1x)} ${fmtNum(c1y)}, ${fmtNum(c2x)} ${fmtNum(c2y)}, ${fmtNum(endX)} ${fmtNum(endY)}`;
-    startTipAngleRad = Math.atan2(startY - c1y, startX - c1x);
-    endTipAngleRad = Math.atan2(endY - c2y, endX - c2x);
-    handleX = 0.125 * startX + 0.375 * c1x + 0.375 * c2x + 0.125 * endX;
-    handleY = 0.125 * startY + 0.375 * c1y + 0.375 * c2y + 0.125 * endY;
-  } else {
-    const midX = (startX + endX) / 2 + parallelOffset * 0.6;
-    if (conn.anchorMode === 'edge') {
-      if (Math.abs(startNx) > 0 && Math.abs(endNx) > 0) {
-        pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} L ${fmtNum(midX)} ${fmtNum(startY)} L ${fmtNum(midX)} ${fmtNum(endY)} L ${fmtNum(endX)} ${fmtNum(endY)}`;
-        startTipAngleRad = Math.atan2(0, startX - midX);
-        endTipAngleRad = Math.atan2(0, endX - midX);
-        handleX = midX;
-        handleY = (startY + endY) / 2;
-      } else if (Math.abs(startNy) > 0 && Math.abs(endNy) > 0) {
-        const midY = (startY + endY) / 2 + parallelOffset * 0.6;
-        pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} L ${fmtNum(startX)} ${fmtNum(midY)} L ${fmtNum(endX)} ${fmtNum(midY)} L ${fmtNum(endX)} ${fmtNum(endY)}`;
-        startTipAngleRad = Math.atan2(startY - midY, 0);
-        endTipAngleRad = Math.atan2(endY - midY, 0);
-        handleX = (startX + endX) / 2;
-        handleY = midY;
-      } else {
-        pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} L ${fmtNum(endX)} ${fmtNum(startY)} L ${fmtNum(endX)} ${fmtNum(endY)}`;
-        startTipAngleRad = Math.atan2(0, startX - endX);
-        if (Math.abs(startX - endX) < 1e-4) {
-          startTipAngleRad = Math.atan2(startY - endY, 0);
-        }
-        endTipAngleRad = Math.atan2(endY - startY, 0);
-        if (Math.abs(endY - startY) < 1e-4) {
-          endTipAngleRad = Math.atan2(0, endX - startX);
-        }
-        handleX = endX;
-        handleY = startY;
-      }
-    } else {
-      pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} L ${fmtNum(midX)} ${fmtNum(startY)} L ${fmtNum(midX)} ${fmtNum(endY)} L ${fmtNum(endX)} ${fmtNum(endY)}`;
-      startTipAngleRad = Math.atan2(0, startX - midX);
-      endTipAngleRad = Math.atan2(0, endX - midX);
-      handleX = midX;
-      handleY = (startY + endY) / 2;
-    }
-  }
-
-  const effectiveStartEndType: ConnectorEdgeEndType =
-    conn.anchorMode === 'edge' ? conn.startEdgeEndType : 'none';
-  const effectiveEndEdgeType: ConnectorEdgeEndType =
-    conn.anchorMode === 'edge' ? conn.endEdgeEndType : 'none';
-
-const labelX = handleX + (conn.labelOffsetX ?? 0);
-const labelY = handleY + (conn.labelOffsetY ?? 0);
-
-
-  return {
-    startX,
-    startY,
-    endX,
-    endY,
-    midX: handleX,
-    midY: handleY,
-    labelX,
-    labelY,
-    pathD,
-    startTipAngleDeg: (startTipAngleRad * 180) / Math.PI,
-    endTipAngleDeg: (endTipAngleRad * 180) / Math.PI,
-    effectiveStartEndType,
-    effectiveEndEdgeType,
-  };
-};
-
-export const isIntersecting = (a: Bounds, b: Bounds) =>
-  a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
-
-export const translateShape = (s: Shape, dx: number, dy: number): Shape => {
-  if (s.type === 'line') {
-    return {
-      ...s,
-      x: s.x + dx,
-      y: s.y + dy,
-      x2: (s.x2 ?? s.x + 100) + dx,
-      y2: (s.y2 ?? s.y) + dy,
-    };
-  }
-  if (s.type === 'group' && s.children) {
-    const movedChildren = s.children.map((c) => translateShape(c, dx, dy));
-    const nextGroup: Shape = { ...s, children: movedChildren };
-    const b = getShapeBounds(nextGroup);
-    return {
-      ...nextGroup,
-      x: b.minX,
-      y: b.minY,
-      width: b.maxX - b.minX,
-      height: b.maxY - b.minY,
-    };
-  }
-  return { ...s, x: s.x + dx, y: s.y + dy };
-};
-
-export const scaleShapeToBounds = (s: Shape, origBounds: Bounds, nextBounds: Bounds): Shape => {
-  const origW = Math.max(1e-6, origBounds.maxX - origBounds.minX);
-  const origH = Math.max(1e-6, origBounds.maxY - origBounds.minY);
-  const nextW = Math.max(1e-6, nextBounds.maxX - nextBounds.minX);
-  const nextH = Math.max(1e-6, nextBounds.maxY - nextBounds.minY);
-  const sx = nextW / origW;
-  const sy = nextH / origH;
-
-  const mapX = (val: number) => nextBounds.minX + (val - origBounds.minX) * sx;
-  const mapY = (val: number) => nextBounds.minY + (val - origBounds.minY) * sy;
-
-  if (s.type === 'line') {
-    const x2 = s.x2 ?? s.x + 100;
-    const y2 = s.y2 ?? s.y;
-    return { ...s, x: mapX(s.x), y: mapY(s.y), x2: mapX(x2), y2: mapY(y2) };
-  }
-
-  if (s.type === 'text') {
-    const uniformScale = Math.max(0.2, Math.sqrt(Math.abs(sx * sy)));
-    return {
-      ...s,
-      x: mapX(s.x),
-      y: mapY(s.y),
-      fontSize: Math.max(8, (s.fontSize || 24) * uniformScale),
-    };
-  }
-
-  if (s.type === 'group' && s.children) {
-    const scaledChildren = s.children.map((child) => {
-      const childOrigBounds = getShapeBounds(child);
-      const childTargetBounds: Bounds = {
-        minX: mapX(childOrigBounds.minX),
-        minY: mapY(childOrigBounds.minY),
-        maxX: mapX(childOrigBounds.maxX),
-        maxY: mapY(childOrigBounds.maxY),
-      };
-      return scaleShapeToBounds(child, childOrigBounds, childTargetBounds);
-    });
-
-    const nextGroup: Shape = { ...s, children: scaledChildren };
-    const b = getShapeBounds(nextGroup);
-    return {
-      ...nextGroup,
-      x: b.minX,
-      y: b.minY,
-      width: b.maxX - b.minX,
-      height: b.maxY - b.minY,
-    };
-  }
-
-  const newMinX = mapX(s.x);
-  const newMinY = mapY(s.y);
-  const newMaxX = mapX(s.x + s.width);
-  const newMaxY = mapY(s.y + s.height);
-  const nextWVal = Math.max(1, newMaxX - newMinX);
-  const nextHVal = Math.max(1, newMaxY - newMinY);
-  return {
-    ...s,
-    x: newMinX,
-    y: newMinY,
-    width: nextWVal,
-    height: nextHVal,
-    expandedHeight: s.type === 'lane' && !s.collapsed ? nextHVal : s.expandedHeight,
-  };
-};
-
-export const cloneShapeWithNewIds = (s: Shape): Shape => ({
-  ...s,
-  id: crypto.randomUUID(),
-  children: s.children ? s.children.map(cloneShapeWithNewIds) : undefined,
-});
-
-
-interface Pt {
-  x: number;
-  y: number;
-}
 
 const getConnectorPolylineSegments = (
   conn: Connector,
@@ -864,20 +533,26 @@ const buildPolylinePath = (
       cmds.push(`Q ${fmtNum(pA.x)} ${fmtNum(pA.y)}, ${fmtNum(lineStart.x)} ${fmtNum(lineStart.y)}`);
     }
 
-    // この線分上の交差点を収集
     const hits: Pt[] = [];
     if (crossSegments.length > 0 && segLen > bridgeR * 3) {
       const rawHits: Array<{ pt: Pt; dist: number }> = [];
       for (const [c1, c2] of crossSegments) {
         const hit = segmentIntersection(lineStart, lineEnd, c1, c2);
         if (hit) {
-          rawHits.push({ pt: hit.pt, dist: Math.hypot(hit.pt.x - lineStart.x, hit.pt.y - lineStart.y) });
+          rawHits.push({
+            pt: hit.pt,
+            dist: Math.hypot(hit.pt.x - lineStart.x, hit.pt.y - lineStart.y),
+          });
         }
       }
       rawHits.sort((a, b) => a.dist - b.dist);
       let lastDist = -Infinity;
       for (const h of rawHits) {
-        if (h.dist - lastDist >= bridgeR * 2.4 && h.dist > bridgeR + 2 && segLen - h.dist > bridgeR + 2) {
+        if (
+          h.dist - lastDist >= bridgeR * 2.4 &&
+          h.dist > bridgeR + 2 &&
+          segLen - h.dist > bridgeR + 2
+        ) {
           hits.push(h.pt);
           lastDist = h.dist;
         }
@@ -897,3 +572,287 @@ const buildPolylinePath = (
   return cmds.join(' ');
 };
 
+export const computeConnectorGeometry = (
+  conn: Connector,
+  allShapes: Shape[],
+  allConnectors: Connector[]
+): ConnectorGeometryResult | null => {
+  const hiddenSet = getHiddenShapeIdsByCollapsedLanes(allShapes);
+  if (hiddenSet.has(conn.fromId) || hiddenSet.has(conn.toId)) return null;
+
+  const fromShape = allShapes.find((s) => s.id === conn.fromId);
+  const toShape = allShapes.find((s) => s.id === conn.toId);
+  if (!fromShape || !toShape) return null;
+
+  const fromBounds = getShapeBounds(fromShape);
+  const toBounds = getShapeBounds(toShape);
+  const fromCenter = getBoundsCenter(fromBounds);
+  const toCenter = getBoundsCenter(toBounds);
+
+  const aimFrom = conn.waypoint ?? toCenter;
+  const aimTo = conn.waypoint ?? fromCenter;
+
+  let startX = fromCenter.x;
+  let startY = fromCenter.y;
+  let endX = toCenter.x;
+  let endY = toCenter.y;
+  let startNx = 0;
+  let startNy = 0;
+  let endNx = 0;
+  let endNy = 0;
+
+  const isSelfLoop = conn.fromId === conn.toId;
+
+  if (conn.anchorMode === 'edge') {
+    const defaultFromPort: ConnectorPort = isSelfLoop
+      ? (conn.fromPort ?? 'top')
+      : (conn.fromPort ?? 'auto');
+    const defaultToPort: ConnectorPort = isSelfLoop
+      ? (conn.toPort ?? 'right')
+      : (conn.toPort ?? 'auto');
+    const p1 = getShapePortPoint(fromShape, fromBounds, defaultFromPort, aimFrom.x, aimFrom.y);
+    const p2 = getShapePortPoint(toShape, toBounds, defaultToPort, aimTo.x, aimTo.y);
+    startX = p1.x;
+    startY = p1.y;
+    startNx = p1.nx;
+    startNy = p1.ny;
+    endX = p2.x;
+    endY = p2.y;
+    endNx = p2.nx;
+    endNy = p2.ny;
+  }
+
+  const parallelOffset = conn.waypoint ? 0 : getParallelOffsetForConnector(conn, allConnectors);
+  const lineDx = endX - startX;
+  const lineDy = endY - startY;
+  const lineLen = Math.max(1, Math.hypot(lineDx, lineDy));
+  const perpX = (-lineDy / lineLen) * parallelOffset;
+  const perpY = (lineDx / lineLen) * parallelOffset;
+
+  if (parallelOffset !== 0) {
+    startX += perpX * 0.45;
+    startY += perpY * 0.45;
+    endX += perpX * 0.45;
+    endY += perpY * 0.45;
+  }
+
+  let pathD = '';
+  let startTipAngleRad = Math.atan2(startY - endY, startX - endX);
+  let endTipAngleRad = Math.atan2(endY - startY, endX - startX);
+  let handleX = (startX + endX) / 2 + perpX;
+  let handleY = (startY + endY) / 2 + perpY;
+
+  const crossSegments: Array<[Pt, Pt]> = [];
+  if (conn.bridgeCrossings && conn.lineType !== 'curve') {
+    for (const other of allConnectors) {
+      if (other.id === conn.id) continue;
+      const segPts = getConnectorPolylineSegments(other, allShapes, allConnectors, 1);
+      if (!segPts) continue;
+      for (let i = 0; i < segPts.length - 1; i++) {
+        crossSegments.push([segPts[i], segPts[i + 1]]);
+      }
+    }
+  }
+
+  if (conn.lineType === 'orthogonal') {
+    const ortho = buildOrthogonalPoints(
+      startX,
+      startY,
+      startNx,
+      startNy,
+      endX,
+      endY,
+      endNx,
+      endNy,
+      conn.waypoint,
+      parallelOffset,
+      isSelfLoop
+    );
+    pathD = buildPolylinePath(ortho.points, conn.cornerRadius ?? 0, crossSegments);
+    startTipAngleRad = ortho.startTipAngleRad;
+    endTipAngleRad = ortho.endTipAngleRad;
+    handleX = ortho.handleX;
+    handleY = ortho.handleY;
+  } else if (conn.waypoint) {
+    const wx = conn.waypoint.x;
+    const wy = conn.waypoint.y;
+    handleX = wx;
+    handleY = wy;
+
+    if (conn.lineType === 'straight') {
+      const straightPts: Pt[] = [
+        { x: startX, y: startY },
+        { x: wx, y: wy },
+        { x: endX, y: endY },
+      ];
+      pathD = buildPolylinePath(straightPts, 0, crossSegments);
+      startTipAngleRad = Math.atan2(startY - wy, startX - wx);
+      endTipAngleRad = Math.atan2(endY - wy, endX - wx);
+    } else {
+      pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} Q ${fmtNum(wx)} ${fmtNum(wy)}, ${fmtNum(endX)} ${fmtNum(endY)}`;
+      startTipAngleRad = Math.atan2(startY - wy, startX - wx);
+      endTipAngleRad = Math.atan2(endY - wy, endX - wx);
+    }
+  } else if (conn.lineType === 'straight') {
+    if (parallelOffset !== 0) {
+      pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} Q ${fmtNum(handleX)} ${fmtNum(handleY)}, ${fmtNum(endX)} ${fmtNum(endY)}`;
+      startTipAngleRad = Math.atan2(startY - handleY, startX - handleX);
+      endTipAngleRad = Math.atan2(endY - handleY, endX - handleX);
+    } else {
+      pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} L ${fmtNum(endX)} ${fmtNum(endY)}`;
+      startTipAngleRad = Math.atan2(startY - endY, startX - endX);
+      endTipAngleRad = Math.atan2(endY - startY, endX - startX);
+    }
+  } else {
+    const dist = Math.hypot(endX - startX, endY - startY);
+    const curveOffset = Math.max(30, Math.min(120, dist * 0.4));
+
+    const c1x =
+      (conn.anchorMode === 'edge'
+        ? startX + startNx * curveOffset
+        : startX + (endX - startX) * 0.35) + perpX;
+    const c1y =
+      (conn.anchorMode === 'edge'
+        ? startY + startNy * curveOffset
+        : startY - 30) + perpY;
+
+    const c2x =
+      (conn.anchorMode === 'edge'
+        ? endX + endNx * curveOffset
+        : startX + (endX - startX) * 0.65) + perpX;
+    const c2y =
+      (conn.anchorMode === 'edge'
+        ? endY + endNy * curveOffset
+        : endY - 30) + perpY;
+
+    pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} C ${fmtNum(c1x)} ${fmtNum(c1y)}, ${fmtNum(c2x)} ${fmtNum(c2y)}, ${fmtNum(endX)} ${fmtNum(endY)}`;
+    startTipAngleRad = Math.atan2(startY - c1y, startX - c1x);
+    endTipAngleRad = Math.atan2(endY - c2y, endX - c2x);
+    handleX = 0.125 * startX + 0.375 * c1x + 0.375 * c2x + 0.125 * endX;
+    handleY = 0.125 * startY + 0.375 * c1y + 0.375 * c2y + 0.125 * endY;
+  }
+
+  const effectiveStartEndType: ConnectorEdgeEndType =
+    conn.anchorMode === 'edge' ? conn.startEdgeEndType : 'none';
+  const effectiveEndEdgeType: ConnectorEdgeEndType =
+    conn.anchorMode === 'edge' ? conn.endEdgeEndType : 'none';
+
+  const labelX = handleX + (conn.labelOffsetX ?? 0);
+  const labelY = handleY + (conn.labelOffsetY ?? 0);
+
+  return {
+    startX,
+    startY,
+    endX,
+    endY,
+    midX: handleX,
+    midY: handleY,
+    labelX,
+    labelY,
+    pathD,
+    startTipAngleDeg: (startTipAngleRad * 180) / Math.PI,
+    endTipAngleDeg: (endTipAngleRad * 180) / Math.PI,
+    effectiveStartEndType,
+    effectiveEndEdgeType,
+  };
+};
+
+export const isIntersecting = (a: Bounds, b: Bounds) =>
+  a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
+
+export const translateShape = (s: Shape, dx: number, dy: number): Shape => {
+  if (s.type === 'line') {
+    return {
+      ...s,
+      x: s.x + dx,
+      y: s.y + dy,
+      x2: (s.x2 ?? s.x + 100) + dx,
+      y2: (s.y2 ?? s.y) + dy,
+    };
+  }
+  if (s.type === 'group' && s.children) {
+    const movedChildren = s.children.map((c) => translateShape(c, dx, dy));
+    const nextGroup: Shape = { ...s, children: movedChildren };
+    const b = getShapeBounds(nextGroup);
+    return {
+      ...nextGroup,
+      x: b.minX,
+      y: b.minY,
+      width: b.maxX - b.minX,
+      height: b.maxY - b.minY,
+    };
+  }
+  return { ...s, x: s.x + dx, y: s.y + dy };
+};
+
+export const scaleShapeToBounds = (s: Shape, origBounds: Bounds, nextBounds: Bounds): Shape => {
+  const origW = Math.max(1e-6, origBounds.maxX - origBounds.minX);
+  const origH = Math.max(1e-6, origBounds.maxY - origBounds.minY);
+  const nextW = Math.max(1e-6, nextBounds.maxX - nextBounds.minX);
+  const nextH = Math.max(1e-6, nextBounds.maxY - nextBounds.minY);
+  const sx = nextW / origW;
+  const sy = nextH / origH;
+
+  const mapX = (val: number) => nextBounds.minX + (val - origBounds.minX) * sx;
+  const mapY = (val: number) => nextBounds.minY + (val - origBounds.minY) * sy;
+
+  if (s.type === 'line') {
+    const x2 = s.x2 ?? s.x + 100;
+    const y2 = s.y2 ?? s.y;
+    return { ...s, x: mapX(s.x), y: mapY(s.y), x2: mapX(x2), y2: mapY(y2) };
+  }
+
+  if (s.type === 'text') {
+    const uniformScale = Math.max(0.2, Math.sqrt(Math.abs(sx * sy)));
+    return {
+      ...s,
+      x: mapX(s.x),
+      y: mapY(s.y),
+      fontSize: Math.max(8, (s.fontSize || 24) * uniformScale),
+    };
+  }
+
+  if (s.type === 'group' && s.children) {
+    const scaledChildren = s.children.map((child) => {
+      const childOrigBounds = getShapeBounds(child);
+      const childTargetBounds: Bounds = {
+        minX: mapX(childOrigBounds.minX),
+        minY: mapY(childOrigBounds.minY),
+        maxX: mapX(childOrigBounds.maxX),
+        maxY: mapY(childOrigBounds.maxY),
+      };
+      return scaleShapeToBounds(child, childOrigBounds, childTargetBounds);
+    });
+
+    const nextGroup: Shape = { ...s, children: scaledChildren };
+    const b = getShapeBounds(nextGroup);
+    return {
+      ...nextGroup,
+      x: b.minX,
+      y: b.minY,
+      width: b.maxX - b.minX,
+      height: b.maxY - b.minY,
+    };
+  }
+
+  const newMinX = mapX(s.x);
+  const newMinY = mapY(s.y);
+  const newMaxX = mapX(s.x + s.width);
+  const newMaxY = mapY(s.y + s.height);
+  const nextWVal = Math.max(1, newMaxX - newMinX);
+  const nextHVal = Math.max(1, newMaxY - newMinY);
+  return {
+    ...s,
+    x: newMinX,
+    y: newMinY,
+    width: nextWVal,
+    height: nextHVal,
+    expandedHeight: s.type === 'lane' && !s.collapsed ? nextHVal : s.expandedHeight,
+  };
+};
+
+export const cloneShapeWithNewIds = (s: Shape): Shape => ({
+  ...s,
+  id: crypto.randomUUID(),
+  children: s.children ? s.children.map(cloneShapeWithNewIds) : undefined,
+});

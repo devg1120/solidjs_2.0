@@ -1,4 +1,34 @@
-=== ./src/svg-editor/constants.ts ===
+### Directory Tree 
+
+```
+
+src
+|--App.tsx
+|--index.tsx
+|  |  |--AppHeader.tsx
+|  |  |--CanvasStage.tsx
+|  |  |--InspectorPanel.tsx
+|  |  |--SubToolbar.tsx
+|  |  |--SvgCodeModal.tsx
+|  |  |--Toolbar1.tsx
+|  |  |--Toolbar2.tsx
+|  |--constants.ts
+|  |--geometry.ts
+|  |--presets.ts
+|  |--serializer.ts
+|  |--styles.ts
+|  |--SvgEditor.tsx
+|  |--types.ts
+
+```
+
+
+##############################################
+### src/svg-editor/constants.ts 
+##############################################
+
+```ts:src/svg-editor/constants.ts
+
 import type { ResizeCorner, ShapeBorderStyle } from './types';
 
 export const CANVAS_WIDTH = 680;
@@ -56,8 +86,15 @@ export const RESIZE_CORNERS: { key: ResizeCorner; cursor: string }[] = [
   { key: 'sw', cursor: 'nesw-resize' },
 ];
 
+```
 
-=== ./src/svg-editor/geometry.ts ===
+
+##############################################
+### src/svg-editor/geometry.ts 
+##############################################
+
+```ts:src/svg-editor/geometry.ts
+
 import type {
   Bounds,
   Connector,
@@ -917,8 +954,15 @@ export const cloneShapeWithNewIds = (s: Shape): Shape => ({
   children: s.children ? s.children.map(cloneShapeWithNewIds) : undefined,
 });
 
+```
 
-=== ./src/svg-editor/presets.ts ===
+
+##############################################
+### src/svg-editor/presets.ts 
+##############################################
+
+```ts:src/svg-editor/presets.ts
+
 import type { Connector, DiagramPresetType, Shape } from './types';
 
 export interface PresetDiagramData {
@@ -1381,8 +1425,15 @@ export const createDiagramPreset = (kind: DiagramPresetType): PresetDiagramData 
   };
 };
 
+```
 
-=== ./src/svg-editor/serializer.ts ===
+
+##############################################
+### src/svg-editor/serializer.ts 
+##############################################
+
+```ts:src/svg-editor/serializer.ts
+
 import type {
   Connector,
   ConnectorAnchorMode,
@@ -2310,8 +2361,15 @@ const parseConnectorPort = (val: unknown): ConnectorPort =>
     : 'auto';
 
 
+```
 
-=== ./src/svg-editor/styles.ts ===
+
+##############################################
+### src/svg-editor/styles.ts 
+##############################################
+
+```ts:src/svg-editor/styles.ts
+
 import type { EditorTheme } from './types';
 
 export const getEditorTheme = (darkMode: boolean): EditorTheme =>
@@ -2406,8 +2464,15 @@ export const getInputStyle = (t: EditorTheme): Record<string, string> => ({
   'box-sizing': 'border-box',
 });
 
+```
 
-=== ./src/svg-editor/types.ts ===
+
+##############################################
+### src/svg-editor/types.ts 
+##############################################
+
+```ts:src/svg-editor/types.ts
+
 // 図形データの型定義
 export type ShapeType = 'rect' | 'ellipse' | 'diamond' | 'text' | 'line' | 'group' | 'lane';
 export type ShapeBorderStyle = 'solid' | 'dashed' | 'dotted' | 'double';
@@ -2584,8 +2649,15 @@ export interface EditorTheme {
   activeText: string;
 }
 
+```
 
-=== ./src/App.tsx ===
+
+##############################################
+### src/App.tsx 
+##############################################
+
+```tsx:src/App.tsx
+
 import   SvgEditor  from "./svg-editor/SvgEditor"
 
 function App() {
@@ -2599,8 +2671,15 @@ function App() {
 
 export default App
 
+```
 
-=== ./src/index.tsx ===
+
+##############################################
+### src/index.tsx 
+##############################################
+
+```tsx:src/index.tsx
+
 /* @refresh reload */
 import { render } from '@solidjs/web'
 //import './index.css'
@@ -2610,8 +2689,15 @@ const root = document.getElementById('root')
 
 render(() => <App />, root!)
 
+```
 
-=== ./src/svg-editor/components/AppHeader.tsx ===
+
+##############################################
+### src/svg-editor/components/AppHeader.tsx 
+##############################################
+
+```tsx:src/svg-editor/components/AppHeader.tsx
+
 import { Show } from 'solid-js';
 import type { DiagramPresetType, EditorTheme, Shape, ShapeType } from '../types';
 import { getInputStyle, getToolBtnStyle } from '../styles';
@@ -2725,8 +2811,15 @@ export default function AppHeader(props: ToolbarHeaderProps) {
 }
 
 
+```
 
-=== ./src/svg-editor/components/CanvasStage.tsx ===
+
+##############################################
+### src/svg-editor/components/CanvasStage.tsx 
+##############################################
+
+```tsx:src/svg-editor/components/CanvasStage.tsx
+
 import { For, Match, Show, Switch } from 'solid-js';
 import type {
   Connector,
@@ -4047,8 +4140,15 @@ export default function CanvasStage(props: CanvasStageProps) {
   );
 }
 
+```
 
-=== ./src/svg-editor/components/InspectorPanel.tsx ===
+
+##############################################
+### src/svg-editor/components/InspectorPanel.tsx 
+##############################################
+
+```tsx:src/svg-editor/components/InspectorPanel.tsx
+
 import { For, Match, Show, Switch } from 'solid-js';
 import type {
   AlignType,
@@ -5616,8 +5716,15 @@ export default function InspectorPanel(props: InspectorPanelProps) {
   );
 }
 
+```
 
-=== ./src/svg-editor/components/SubToolbar.tsx ===
+
+##############################################
+### src/svg-editor/components/SubToolbar.tsx 
+##############################################
+
+```tsx:src/svg-editor/components/SubToolbar.tsx
+
 import { For } from 'solid-js';
 import type { EditorTheme, OrderDirection } from '../types';
 import { BG_PRESETS, MAX_ZOOM, MIN_ZOOM } from '../constants';
@@ -5973,8 +6080,15 @@ export default function SubToolbar(props: SubToolbarProps) {
   );
 }
 
+```
 
-=== ./src/svg-editor/components/SvgCodeModal.tsx ===
+
+##############################################
+### src/svg-editor/components/SvgCodeModal.tsx 
+##############################################
+
+```tsx:src/svg-editor/components/SvgCodeModal.tsx
+
 import { Show } from 'solid-js';
 import type { EditorTheme } from '../types';
 import { getToolBtnStyle } from '../styles';
@@ -6053,8 +6167,15 @@ export default function SvgCodeModal(props: SvgCodeModalProps) {
   );
 }
 
+```
 
-=== ./src/svg-editor/components/Toolbar1.tsx ===
+
+##############################################
+### src/svg-editor/components/Toolbar1.tsx 
+##############################################
+
+```tsx:src/svg-editor/components/Toolbar1.tsx
+
 import { Show } from 'solid-js';
 import type { DiagramPresetType, EditorTheme, Shape, ShapeType } from '../types';
 import { getInputStyle, getToolBtnStyle } from '../styles';
@@ -6167,8 +6288,15 @@ export default function ToolbarHeader(props: ToolbarHeaderProps) {
 }
 
 
+```
 
-=== ./src/svg-editor/components/Toolbar2.tsx ===
+
+##############################################
+### src/svg-editor/components/Toolbar2.tsx 
+##############################################
+
+```tsx:src/svg-editor/components/Toolbar2.tsx
+
 import { Show } from 'solid-js';
 import type { DiagramPresetType, EditorTheme, Shape, ShapeType } from '../types';
 import { getInputStyle, getToolBtnStyle } from '../styles';
@@ -6346,8 +6474,15 @@ export default function ToolbarHeader(props: ToolbarHeaderProps) {
 }
 
 
+```
 
-=== ./src/svg-editor/SvgEditor.tsx ===
+
+##############################################
+### src/svg-editor/SvgEditor.tsx 
+##############################################
+
+```tsx:src/svg-editor/SvgEditor.tsx
+
 import { createSignal, onCleanup } from 'solid-js';
 import type {
   AlignType,
@@ -7949,5 +8084,7 @@ export default function SvgEditor() {
     </div>
   );
 }
+
+```
 
 

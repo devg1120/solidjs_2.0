@@ -1,12 +1,11 @@
-import   SvgEditor  from "./svg-editor/SvgEditor"
+import SvgEditor from "./svg-editor/SvgEditor"
 
 function App() {
-
-  return (
-    <>
-    <SvgEditor/>
-    </>
-  )
+    return (
+        <>
+            <SvgEditor />
+        </>
+    )
 }
 
 export default App

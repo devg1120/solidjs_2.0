@@ -1134,61 +1134,31 @@ export default function CanvasStage(props: CanvasStageProps) {
                           style={{ 'pointer-events': 'none' }}
                         />
 
-                        {/* A端（始点）エッジ形状 */}
-                        <Show when={g().effectiveStartEndType === 'arrow'}>
-                          <g
-                            transform={`translate(${fmtNum(g().startX)}, ${fmtNum(g().startY)}) rotate(${fmtNum(g().startTipAngleDeg)})`}
-                            style={{ 'pointer-events': 'none' }}
-                          >
-                            <path
-                              d={`M ${fmtNum(-tipSize())} ${fmtNum(-tipSize() * 0.65)} L 0 0 L ${fmtNum(-tipSize())} ${fmtNum(tipSize() * 0.65)}`}
-                              fill="none"
-                              stroke={strokeColor()}
-                              stroke-width={Math.max(2, conn.strokeWidth)}
-                              stroke-linecap="round"
-                              stroke-linejoin="round"
-                            />
-                          </g>
-                        </Show>
-                        <Show when={g().effectiveStartEndType === 'triangle'}>
-                          <g
-                            transform={`translate(${fmtNum(g().startX)}, ${fmtNum(g().startY)}) rotate(${fmtNum(g().startTipAngleDeg)})`}
-                            style={{ 'pointer-events': 'none' }}
-                          >
-                            <polygon
-                              points={`0,0 ${fmtNum(-tipSize() * 1.15)},${fmtNum(-tipSize() * 0.65)} ${fmtNum(-tipSize() * 1.15)},${fmtNum(tipSize() * 0.65)}`}
-                              fill={strokeColor()}
-                            />
-                          </g>
-                        </Show>
+{/* A端（始点）エッジ形状 */}
+{renderConnectorCap(
+  g().effectiveStartEndType,
+  g().startX,
+  g().startY,
+  g().startTipAngleDeg,
+  strokeColor(),
+  props.canvasBg,
+  conn.strokeWidth
+)}
 
-                        {/* B端（終点）エッジ形状 */}
-                        <Show when={g().effectiveEndEdgeType === 'arrow'}>
-                          <g
-                            transform={`translate(${fmtNum(g().endX)}, ${fmtNum(g().endY)}) rotate(${fmtNum(g().endTipAngleDeg)})`}
-                            style={{ 'pointer-events': 'none' }}
-                          >
-                            <path
-                              d={`M ${fmtNum(-tipSize())} ${fmtNum(-tipSize() * 0.65)} L 0 0 L ${fmtNum(-tipSize())} ${fmtNum(tipSize() * 0.65)}`}
-                              fill="none"
-                              stroke={strokeColor()}
-                              stroke-width={Math.max(2, conn.strokeWidth)}
-                              stroke-linecap="round"
-                              stroke-linejoin="round"
-                            />
-                          </g>
-                        </Show>
-                        <Show when={g().effectiveEndEdgeType === 'triangle'}>
-                          <g
-                            transform={`translate(${fmtNum(g().endX)}, ${fmtNum(g().endY)}) rotate(${fmtNum(g().endTipAngleDeg)})`}
-                            style={{ 'pointer-events': 'none' }}
-                          >
-                            <polygon
-                              points={`0,0 ${fmtNum(-tipSize() * 1.15)},${fmtNum(-tipSize() * 0.65)} ${fmtNum(-tipSize() * 1.15)},${fmtNum(tipSize() * 0.65)}`}
-                              fill={strokeColor()}
-                            />
-                          </g>
-                        </Show>
+{/* B端（終点）エッジ形状 */}
+{renderConnectorCap(
+  g().effectiveEndEdgeType,
+  g().endX,
+  g().endY,
+  g().endTipAngleDeg,
+  strokeColor(),
+  props.canvasBg,
+  conn.strokeWidth
+)}
+
+
+
+
 
                         {/* コネクタラベルバッジ */}
                         <Show when={conn.label}>

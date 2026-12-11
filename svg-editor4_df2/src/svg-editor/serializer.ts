@@ -36,6 +36,7 @@ import {
   sanitizeIdToken,
 } from './geometry';
 
+
 export const escapeXml = (unsafe: string) =>
   unsafe.replace(/[<>&'"]/g, (c) => {
     switch (c) {
@@ -70,6 +71,7 @@ export const getShadowDefId = (s: Shape) => `shadow-${sanitizeIdToken(s.id)}`;
 
 export const resolveFillAttr = (s: Shape): string =>
   s.fillType === 'gradient' ? `url(#${getGradientDefId(s)})` : s.fill;
+
 
 const buildShapeBorderAttrs = (s: Shape): string => {
   if (!s.borderEnabled) return '';
@@ -240,7 +242,10 @@ const serializeConnectorToSvg = (
 
   const opacityAttr =
     conn.opacity !== undefined && conn.opacity < 1 ? ` opacity="${fmtNum(conn.opacity)}"` : '';
-  const metaAttrs = `data-connector-id="${escapeXml(conn.id)}" data-from-id="${escapeXml(conn.fromId)}" data-to-id="${escapeXml(conn.toId)}" data-line-type="${escapeXml(conn.lineType)}" data-anchor-mode="${escapeXml(conn.anchorMode)}" data-start-edge="${escapeXml(conn.startEdgeEndType)}" data-end-edge="${escapeXml(conn.endEdgeEndType)}"`;
+  //const metaAttrs = `data-connector-id="${escapeXml(conn.id)}" data-from-id="${escapeXml(conn.fromId)}" data-to-id="${escapeXml(conn.toId)}" data-line-type="${escapeXml(conn.lineType)}" data-anchor-mode="${escapeXml(conn.anchorMode)}" data-start-edge="${escapeXml(conn.startEdgeEndType)}" data-end-edge="${escapeXml(conn.endEdgeEndType)}"`;
+
+  const metaAttrs = `data-connector-id="${escapeXml(conn.id)}" data-from-id="${escapeXml(conn.fromId)}" data-to-id="${escapeXml(conn.toId)}" data-line-type="${escapeXml(conn.lineType)}" data-anchor-mode="${escapeXml(conn.anchorMode)}" data-from-port="${escapeXml(conn.fromPort ?? 'auto')}" data-to-port="${escapeXml(conn.toPort ?? 'auto')}" data-start-edge="${escapeXml(conn.startEdgeEndType)}" data-end-edge="${escapeXml(conn.endEdgeEndType)}"`;
+
   const lines: string[] = [
     `${indent}<g ${metaAttrs}${opacityAttr}>`,
     `${indent}  <path d="${geom.pathD}" fill="none" stroke="${escapeXml(conn.stroke)}" stroke-width="${fmtNum(conn.strokeWidth)}" />`,
@@ -425,6 +430,8 @@ export const normalizeConnectorsList = (
         opacity: c.opacity !== undefined ? Math.max(0.1, Math.min(1, Number(c.opacity))) : 1,
         label: typeof c.label === 'string' ? c.label : '',
         waypoint,
+        fromPort: parseConnectorPort(c.fromPort),
+	toPort: parseConnectorPort(c.toPort),
       };
     });
 
@@ -539,6 +546,8 @@ const extractConnectorsFromSvg = (
         strokeWidth: Number(pathEl?.getAttribute('stroke-width')) || 2,
         opacity: el.getAttribute('opacity') ? Number(el.getAttribute('opacity')) : 1,
         label: textEl?.textContent || '',
+        fromPort: parseConnectorPort(c.fromPort),
+	toPort: parseConnectorPort(c.toPort),
       };
     });
     return normalizeConnectorsList(rawFromAttrs, shapeIdMap);
@@ -909,3 +918,9 @@ export const parseJsonToShapes = (
 
   return { importedShapes, importedConnectors: normalizedConnectors, importedBg };
 };
+
+const parseConnectorPort = (val: unknown): ConnectorPort =>
+  typeof val === 'string' && ['auto', 'top', 'right', 'bottom', 'left'].includes(val)
+    ? (val as ConnectorPort)
+    : 'auto';
+

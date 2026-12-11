@@ -806,6 +806,67 @@ export default function InspectorPanel(props: InspectorPanelProps) {
                     <option value="edge">辺（前面表示）</option>
                     <option value="center">中心（背面表示）</option>
                   </select>
+<Show when={conn().anchorMode === 'edge'}>
+                  <div style={{ display: 'grid', 'grid-template-columns': '1fr 1fr', gap: '8px' }}>
+                    <label
+                      style={{
+                        display: 'flex',
+                        'flex-direction': 'column',
+                        gap: '4px',
+                        'font-size': '12px',
+                        'min-width': '0',
+                      }}
+                    >
+                      <span>A端ポート</span>
+                      <select
+                        style={inputStyle()}
+                        value={conn().fromPort ?? 'auto'}
+                        onChange={(e) =>
+                          props.onUpdateConnector(
+                            conn().id,
+                            { fromPort: e.currentTarget.value as ConnectorPort },
+                            true
+                          )
+                        }
+                      >
+                        <option value="auto">自動</option>
+                        <option value="top">上 (Top)</option>
+                        <option value="right">右 (Right)</option>
+                        <option value="bottom">下 (Bottom)</option>
+                        <option value="left">左 (Left)</option>
+                      </select>
+                    </label>
+
+                    <label
+                      style={{
+                        display: 'flex',
+                        'flex-direction': 'column',
+                        gap: '4px',
+                        'font-size': '12px',
+                        'min-width': '0',
+                      }}
+                    >
+                      <span>B端ポート</span>
+                      <select
+                        style={inputStyle()}
+                        value={conn().toPort ?? 'auto'}
+                        onChange={(e) =>
+                          props.onUpdateConnector(
+                            conn().id,
+                            { toPort: e.currentTarget.value as ConnectorPort },
+                            true
+                          )
+                        }
+                      >
+                        <option value="auto">自動</option>
+                        <option value="top">上 (Top)</option>
+                        <option value="right">右 (Right)</option>
+                        <option value="bottom">下 (Bottom)</option>
+                        <option value="left">左 (Left)</option>
+                      </select>
+                    </label>
+                  </div>
+                </Show>
                 </label>
 
                 <div style={{ display: 'grid', 'grid-template-columns': '1fr 1fr', gap: '8px' }}>

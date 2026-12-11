@@ -62,6 +62,7 @@ export interface Shape {
 // コネクタの型定義
 export type ConnectorLineType = 'curve' | 'orthogonal' | 'straight';
 export type ConnectorAnchorMode = 'center' | 'edge';
+export type ConnectorPort = 'auto' | 'top' | 'right' | 'bottom' | 'left';
 export type ConnectorEdgeEndType = 'none' | 'arrow' | 'triangle';
 
 export interface Connector {
@@ -70,6 +71,8 @@ export interface Connector {
   toId: string;
   lineType: ConnectorLineType;
   anchorMode: ConnectorAnchorMode;
+  fromPort?: ConnectorPort;
+  toPort?: ConnectorPort;
   startEdgeEndType: ConnectorEdgeEndType;
   endEdgeEndType: ConnectorEdgeEndType;
   stroke: string;
@@ -78,6 +81,7 @@ export interface Connector {
   label?: string;
   waypoint?: { x: number; y: number } | null;
 }
+
 
 export interface HistorySnapshot {
   shapes: Shape[];

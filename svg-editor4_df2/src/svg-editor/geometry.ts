@@ -186,6 +186,207 @@ export const getRectEdgePointToward = (
   return { x: clampedX, y: signY > 0 ? bounds.maxY : bounds.minY, nx: 0, ny: signY };
 };
 
+export const getShapePortPoint = (
+  shape: Shape,
+  bounds: Bounds,
+  port: ConnectorPort | undefined,
+  targetX: number,
+  targetY: number
+): EdgePointResult => {
+  const center = getBoundsCenter(bounds);
+  const resolvedPort = port ?? 'auto';
+
+  if (resolvedPort === 'top') {
+    return { x: center.x, y: bounds.minY, nx: 0, ny: -1 };
+  }
+  if (resolvedPort === 'right') {
+    return { x: bounds.maxX, y: center.y, nx: 1, ny: 0 };
+  }
+  if (resolvedPort === 'bottom') {
+    return { x: center.x, y: bounds.maxY, nx: 0, ny: 1 };
+  }
+  if (resolvedPort === 'left') {
+    return { x: bounds.minX, y: center.y, nx: -1, ny: 0 };
+  }
+
+  // diamond 形状の auto 時は4頂点（上下左右）にスナップさせると直交線が見やすい
+  if (shape.type === 'diamond') {
+    const candidates: EdgePointResult[] = [
+      { x: center.x, y: bounds.minY, nx: 0, ny: -1 },
+      { x: bounds.maxX, y: center.y, nx: 1, ny: 0 },
+      { x: center.x, y: bounds.maxY, nx: 0, ny: 1 },
+      { x: bounds.minX, y: center.y, nx: -1, ny: 0 },
+    ];
+    let best = candidates[0];
+    let bestDist = Infinity;
+    for (const c of candidates) {
+      const d = Math.hypot(targetX - c.x, targetY - c.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  return getRectEdgePointToward(bounds, targetX, targetY);
+};
+
+interface OrthoRouteResult {
+  points: Array<{ x: number; y: number }>;
+  handleX: number;
+  handleY: number;
+  startTipAngleRad: number;
+  endTipAngleRad: number;
+}
+
+const buildOrthogonalPoints = (
+  startX: number,
+  startY: number,
+  startNx: number,
+  startNy: number,
+  endX: number,
+  endY: number,
+  endNx: number,
+  endNy: number,
+  waypoint: { x: number; y: number } | null | undefined,
+  parallelOffset: number,
+  isSelfLoop: boolean
+): OrthoRouteResult => {
+  const STUB = 24;
+  // 法線が未確定な場合（centerモードなど）のフォールバック
+  const sNx = startNx === 0 && startNy === 0 ? (endX >= startX ? 1 : -1) : startNx;
+  const sNy = startNx === 0 && startNy === 0 ? 0 : startNy;
+  const eNx = endNx === 0 && endNy === 0 ? (startX >= endX ? 1 : -1) : endNx;
+  const eNy = endNx === 0 && endNy === 0 ? 0 : endNy;
+
+  const p0 = { x: startX, y: startY };
+  const pEnd = { x: endX, y: endY };
+  const sStub = { x: startX + sNx * STUB, y: startY + sNy * STUB };
+  const eStub = { x: endX + eNx * STUB, y: endY + eNy * STUB };
+
+  let pts: Array<{ x: number; y: number }> = [];
+
+  if (waypoint) {
+    // 経由点を通るスタブ付き直交ルート
+    if (Math.abs(sNx) > 0 && Math.abs(eNx) > 0) {
+      pts = [
+        p0,
+        sStub,
+        { x: sStub.x, y: waypoint.y },
+        { x: eStub.x, y: waypoint.y },
+        eStub,
+        pEnd,
+      ];
+    } else if (Math.abs(sNy) > 0 && Math.abs(eNy) > 0) {
+      pts = [
+        p0,
+        sStub,
+        { x: waypoint.x, y: sStub.y },
+        { x: waypoint.x, y: eStub.y },
+        eStub,
+        pEnd,
+      ];
+    } else if (Math.abs(sNx) > 0) {
+      pts = [
+        p0,
+        { x: waypoint.x, y: startY },
+        { x: waypoint.x, y: eStub.y },
+        eStub,
+        pEnd,
+      ];
+    } else {
+      pts = [
+        p0,
+        { x: startX, y: waypoint.y },
+        { x: eStub.x, y: waypoint.y },
+        eStub,
+        pEnd,
+      ];
+    }
+  } else if (isSelfLoop) {
+    const loopOut = 36 + Math.abs(parallelOffset);
+    const out1 = { x: startX + sNx * loopOut, y: startY + sNy * loopOut };
+    const out2 = { x: endX + eNx * loopOut, y: endY + eNy * loopOut };
+    if (sNx === eNx && sNy === eNy) {
+      // 同一ポートからの自己ループ
+      const sideShift = 28;
+      const pA = { x: out1.x + (sNy !== 0 ? sideShift : 0), y: out1.y + (sNx !== 0 ? sideShift : 0) };
+      const pB = { x: startX + (sNy !== 0 ? sideShift : 0), y: startY + (sNx !== 0 ? sideShift : 0) };
+      pts = [p0, out1, pA, pB];
+    } else {
+      const corner =
+        Math.abs(sNx) > 0 ? { x: out1.x, y: out2.y } : { x: out2.x, y: out1.y };
+      pts = [p0, out1, corner, out2, pEnd];
+    }
+  } else if (Math.abs(sNx) > 0 && Math.abs(eNx) > 0) {
+    // 水平出発 → 水平到着
+    const facing = (endX - startX) * sNx > STUB * 2 && sNx === -eNx;
+    if (facing) {
+      const midX = (startX + endX) / 2 + parallelOffset * 0.6;
+      pts = [p0, { x: midX, y: startY }, { x: midX, y: endY }, pEnd];
+    } else {
+      const midY = (startY + endY) / 2 + parallelOffset * 0.6;
+      pts = [p0, sStub, { x: sStub.x, y: midY }, { x: eStub.x, y: midY }, eStub, pEnd];
+    }
+  } else if (Math.abs(sNy) > 0 && Math.abs(eNy) > 0) {
+    // 垂直出発 → 垂直到着
+    const facing = (endY - startY) * sNy > STUB * 2 && sNy === -eNy;
+    if (facing) {
+      const midY = (startY + endY) / 2 + parallelOffset * 0.6;
+      pts = [p0, { x: startX, y: midY }, { x: endX, y: midY }, pEnd];
+    } else {
+      const midX = (startX + endX) / 2 + parallelOffset * 0.6;
+      pts = [p0, sStub, { x: midX, y: sStub.y }, { x: midX, y: eStub.y }, eStub, pEnd];
+    }
+  } else if (Math.abs(sNx) > 0 && Math.abs(eNy) > 0) {
+    // 水平出発 → 垂直到着
+    const canSimpleL = (endX - startX) * sNx >= STUB && (startY - endY) * eNy >= STUB;
+    if (canSimpleL) {
+      pts = [p0, { x: endX, y: startY }, pEnd];
+    } else {
+      pts = [p0, sStub, { x: sStub.x, y: eStub.y }, eStub, pEnd];
+    }
+  } else {
+    // 垂直出発 → 水平到着
+    const canSimpleL = (endY - startY) * sNy >= STUB && (startX - endX) * eNx >= STUB;
+    if (canSimpleL) {
+      pts = [p0, { x: startX, y: endY }, pEnd];
+    } else {
+      pts = [p0, sStub, { x: eStub.x, y: sStub.y }, eStub, pEnd];
+    }
+  }
+
+  // 連続する重複点を除去
+  const cleaned: Array<{ x: number; y: number }> = [];
+  for (const pt of pts) {
+    const prev = cleaned[cleaned.length - 1];
+    if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) > 0.5) {
+      cleaned.push(pt);
+    }
+  }
+  if (cleaned.length < 2) cleaned.push(pEnd);
+
+  const firstNext = cleaned[1];
+  const lastPrev = cleaned[cleaned.length - 2];
+  const startTipAngleRad = Math.atan2(p0.y - firstNext.y, p0.x - firstNext.x);
+  const endTipAngleRad = Math.atan2(pEnd.y - lastPrev.y, pEnd.x - lastPrev.x);
+
+  // 中央ハンドル位置を算出
+  let handleX = (startX + endX) / 2;
+  let handleY = (startY + endY) / 2;
+  if (waypoint) {
+    handleX = waypoint.x;
+    handleY = waypoint.y;
+  } else if (cleaned.length >= 2) {
+    const midIdx = Math.floor((cleaned.length - 1) / 2);
+    handleX = (cleaned[midIdx].x + cleaned[midIdx + 1].x) / 2;
+    handleY = (cleaned[midIdx].y + cleaned[midIdx + 1].y) / 2;
+  }
+
+  return { points: cleaned, handleX, handleY, startTipAngleRad, endTipAngleRad };
+};
+
 export const getParallelOffsetForConnector = (
   conn: Connector,
   allConnectors: Connector[]
@@ -233,9 +434,13 @@ export const computeConnectorGeometry = (
   let endNx = 0;
   let endNy = 0;
 
+const isSelfLoop = conn.fromId === conn.toId;
+
   if (conn.anchorMode === 'edge') {
-    const p1 = getRectEdgePointToward(fromBounds, aimFrom.x, aimFrom.y);
-    const p2 = getRectEdgePointToward(toBounds, aimTo.x, aimTo.y);
+    const defaultFromPort: ConnectorPort = isSelfLoop ? (conn.fromPort ?? 'top') : (conn.fromPort ?? 'auto');
+    const defaultToPort: ConnectorPort = isSelfLoop ? (conn.toPort ?? 'right') : (conn.toPort ?? 'auto');
+    const p1 = getShapePortPoint(fromShape, fromBounds, defaultFromPort, aimFrom.x, aimFrom.y);
+    const p2 = getShapePortPoint(toShape, toBounds, defaultToPort, aimTo.x, aimTo.y);
     startX = p1.x;
     startY = p1.y;
     startNx = p1.nx;
@@ -277,9 +482,26 @@ export const computeConnectorGeometry = (
       startTipAngleRad = Math.atan2(startY - wy, startX - wx);
       endTipAngleRad = Math.atan2(endY - wy, endX - wx);
     } else if (conn.lineType === 'orthogonal') {
-      pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} L ${fmtNum(wx)} ${fmtNum(startY)} L ${fmtNum(wx)} ${fmtNum(wy)} L ${fmtNum(wx)} ${fmtNum(endY)} L ${fmtNum(endX)} ${fmtNum(endY)}`;
-      startTipAngleRad = Math.atan2(0, startX - wx);
-      endTipAngleRad = Math.atan2(0, endX - wx);
+    const ortho = buildOrthogonalPoints(
+      startX,
+      startY,
+      startNx,
+      startNy,
+      endX,
+      endY,
+      endNx,
+      endNy,
+      conn.waypoint,
+      parallelOffset,
+      isSelfLoop
+    );
+    pathD = ortho.points
+      .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${fmtNum(pt.x)} ${fmtNum(pt.y)}`)
+      .join(' ');
+    startTipAngleRad = ortho.startTipAngleRad;
+    endTipAngleRad = ortho.endTipAngleRad;
+    handleX = ortho.handleX;
+    handleY = ortho.handleY;
     } else {
       pathD = `M ${fmtNum(startX)} ${fmtNum(startY)} Q ${fmtNum(wx)} ${fmtNum(wy)}, ${fmtNum(endX)} ${fmtNum(endY)}`;
       startTipAngleRad = Math.atan2(startY - wy, startX - wx);

@@ -1389,28 +1389,6 @@ export default function CanvasStage(props: CanvasStageProps) {
     </div>
    </div>
 
-   {/* 下部ステータスバー */}
-   <div
-    style={{
-     display: "flex",
-     "align-items": "center",
-     "justify-content": "space-between",
-     padding: "6px 16px",
-     "background-color": props.theme.surface,
-     "border-top": `1px solid ${props.theme.border}`,
-     "font-size": "11px",
-     color: props.theme.textMuted,
-    }}
-   >
-    <div>
-     アートボード: {props.canvasWidth} × {props.canvasHeight}px ｜ 要素:{" "}
-     {props.shapes.length}個 ｜ コネクタ: {props.connectors.length}本
-    </div>
-    <div>
-     ダブルクリックでラベル編集 ・ オレンジ点で線経由点調整 ・ Ctrl/Cmd+Z
-     で元に戻す
-    </div>
-   </div>
   </div>
  )
 }

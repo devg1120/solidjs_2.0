@@ -8,6 +8,7 @@ src
 |  |  |--AppHeader.tsx
 |  |  |--CanvasStage.tsx
 |  |  |--InspectorPanel.tsx
+|  |  |--PageTabBar.tsx
 |  |  |--SubToolbar.tsx
 |  |  |--SvgCodeModal.tsx
 |  |  |--Toolbar1.tsx
@@ -89,25 +90,50 @@ export const RESIZE_CORNERS: { key: ResizeCorner; cursor: string }[] = [
  { key: "sw", cursor: "nesw-resize" },
 ]
 
-// 96dpi 基準の A4 / A3 サイズ定義
+export const UNBOUNDED_CANVAS_MIN_WIDTH = 2400
+export const UNBOUNDED_CANVAS_MIN_HEIGHT = 1800
+
+// 96dpi 基準のページサイズ定義（先頭に「指定なし」モードを追加）
 export const PAGE_SIZE_OPTIONS: PageSizeOption[] = [
- { key: "default", label: "標準 (680×460)", width: 680, height: 460 },
+ {
+  key: "unbounded",
+  label: "指定なし (フリーサイズ)",
+  mode: "unbounded",
+  width: UNBOUNDED_CANVAS_MIN_WIDTH,
+  height: UNBOUNDED_CANVAS_MIN_HEIGHT,
+ },
+ {
+  key: "default",
+  label: "標準 (680×460)",
+  mode: "fixed",
+  width: 680,
+  height: 460,
+ },
  {
   key: "a4-landscape",
   label: "A4 横 (1123×794)",
+  mode: "fixed",
   width: 1123,
   height: 794,
  },
- { key: "a4-portrait", label: "A4 縦 (794×1123)", width: 794, height: 1123 },
+ {
+  key: "a4-portrait",
+  label: "A4 縦 (794×1123)",
+  mode: "fixed",
+  width: 794,
+  height: 1123,
+ },
  {
   key: "a3-landscape",
   label: "A3 横 (1587×1123)",
+  mode: "fixed",
   width: 1587,
   height: 1123,
  },
  {
   key: "a3-portrait",
   label: "A3 縦 (1123×1587)",
+  mode: "fixed",
   width: 1123,
   height: 1587,
  },
@@ -1084,6 +1110,26 @@ export const cloneShapeWithNewIds = (s: Shape): Shape => ({
  children: s.children ? s.children.map(cloneShapeWithNewIds) : undefined,
 })
 
+export const computeAutoCanvasSize = (
+ shapes: Shape[],
+ fallbackWidth = 680,
+ fallbackHeight = 460,
+ padding = 48,
+): { width: number; height: number } => {
+ const hiddenSet = getHiddenShapeIdsByCollapsedLanes(shapes)
+ const visible = shapes.filter((s) => !hiddenSet.has(s.id))
+ if (visible.length === 0) {
+  return { width: fallbackWidth, height: fallbackHeight }
+ }
+ const allBounds = visible.map(getShapeBounds)
+ const maxX = Math.max(...allBounds.map((b) => b.maxX))
+ const maxY = Math.max(...allBounds.map((b) => b.maxY))
+ return {
+  width: Math.max(320, Math.ceil(maxX + padding)),
+  height: Math.max(240, Math.ceil(maxY + padding)),
+ }
+}
+
 ```
 
 
@@ -1573,6 +1619,8 @@ import type {
  ConnectorLineType,
  ConnectorPort,
  ConnectorStrokeStyle,
+ EditorPage,
+ PageSizeMode,
  Shape,
  ShapeBorderStyle,
  ShapeType,
@@ -1592,6 +1640,8 @@ import {
  DEFAULT_SHADOW_OFFSET_Y,
  LANE_HEADER_HEIGHT,
  MIN_SIZE,
+ UNBOUNDED_CANVAS_MIN_HEIGHT,
+ UNBOUNDED_CANVAS_MIN_WIDTH,
 } from "./constants"
 import {
  angleToGradientCoords,
@@ -2741,6 +2791,92 @@ export const parseJsonToShapes = (
  }
 }
 
+export const parseJsonToPages = (
+ jsonText: string,
+ defaultBg: string,
+): {
+ pages: EditorPage[]
+ activePageId?: string
+} => {
+ const data = JSON.parse(jsonText)
+
+ // 新形式（複数ページ配列）
+ if (data && Array.isArray(data.pages) && data.pages.length > 0) {
+  const pageIdMap = new Map<string, string>()
+  const pages: EditorPage[] = data.pages.map(
+   (rawPage: any, index: number): EditorPage => {
+    const newPageId = crypto.randomUUID()
+    if (typeof rawPage?.id === "string") {
+     pageIdMap.set(rawPage.id, newPageId)
+    }
+    const idMap = new Map<string, string>()
+    const rawShapes = Array.isArray(rawPage?.shapes) ? rawPage.shapes : []
+    const rawConnectors = Array.isArray(rawPage?.connectors)
+     ? rawPage.connectors
+     : []
+    const mode: PageSizeMode =
+     rawPage?.pageSizeMode === "unbounded" ? "unbounded" : "fixed"
+    const w =
+     typeof rawPage?.width === "number" && rawPage.width > 0
+      ? rawPage.width
+      : mode === "unbounded"
+        ? UNBOUNDED_CANVAS_MIN_WIDTH
+        : CANVAS_WIDTH
+    const h =
+     typeof rawPage?.height === "number" && rawPage.height > 0
+      ? rawPage.height
+      : mode === "unbounded"
+        ? UNBOUNDED_CANVAS_MIN_HEIGHT
+        : CANVAS_HEIGHT
+
+    return {
+     id: newPageId,
+     name:
+      typeof rawPage?.name === "string" && rawPage.name.trim()
+       ? rawPage.name
+       : `ページ ${index + 1}`,
+     shapes: normalizeJsonShapes(rawShapes, idMap),
+     connectors: normalizeConnectorsList(rawConnectors, idMap),
+     canvasBg:
+      typeof rawPage?.backgroundColor === "string"
+       ? rawPage.backgroundColor
+       : defaultBg,
+     pageSizeMode: mode,
+     canvasWidth: w,
+     canvasHeight: h,
+    }
+   },
+  )
+  const mappedActiveId =
+   typeof data.activePageId === "string"
+    ? pageIdMap.get(data.activePageId)
+    : undefined
+  return {
+   pages,
+   activePageId: mappedActiveId ?? pages[0]?.id,
+  }
+ }
+
+ // 旧形式（単一ページJSON）の後方互換読み込み
+ const single = parseJsonToShapes(jsonText)
+ const pageId = crypto.randomUUID()
+ return {
+  pages: [
+   {
+    id: pageId,
+    name: "ページ 1",
+    shapes: single.importedShapes,
+    connectors: single.importedConnectors,
+    canvasBg: single.importedBg ?? defaultBg,
+    pageSizeMode: "fixed",
+    canvasWidth: single.importedWidth ?? CANVAS_WIDTH,
+    canvasHeight: single.importedHeight ?? CANVAS_HEIGHT,
+   },
+  ],
+  activePageId: pageId,
+ }
+}
+
 const parseConnectorPort = (val: unknown): ConnectorPort =>
  typeof val === "string" &&
  ["auto", "top", "right", "bottom", "left"].includes(val)
@@ -3032,23 +3168,39 @@ export interface EditorTheme {
  activeText: string
 }
 
+export type PageSizeMode = "fixed" | "unbounded"
+
 export type PagePresetKey =
- "default" | "a4-landscape" | "a4-portrait" | "a3-landscape" | "a3-portrait"
+ | "unbounded"
+ | "default"
+ | "a4-landscape"
+ | "a4-portrait"
+ | "a3-landscape"
+ | "a3-portrait"
 export type PageOrientation = "landscape" | "portrait"
 
 export interface PageSizeOption {
  key: PagePresetKey
  label: string
+ mode: PageSizeMode
  width: number
  height: number
 }
 
-export interface HistorySnapshot {
+export interface EditorPage {
+ id: string
+ name: string
  shapes: Shape[]
  connectors: Connector[]
  canvasBg: string
+ pageSizeMode: PageSizeMode
  canvasWidth: number
  canvasHeight: number
+}
+
+export interface HistorySnapshot {
+ pages: EditorPage[]
+ activePageId: string
 }
 
 ```
@@ -3242,8 +3394,10 @@ import { For, Match, Show, Switch } from "solid-js"
 import type {
  Connector,
  ConnectorEdgeEndType,
+ EditorPage,
  EditorTheme,
  MarqueeBox,
+ PageSizeMode,
  ResizeCorner,
  Shape,
 } from "../types"
@@ -3278,10 +3432,16 @@ import {
  resolveFillAttr,
 } from "../serializer"
 import { getInputStyle, getToolBtnStyle } from "../styles"
+import PageTabBar from "./PageTabBar"
 
 export interface CanvasStageProps {
  theme: EditorTheme
  darkMode: boolean
+
+ pages: EditorPage[]
+ activePageId: string
+ pageSizeMode: PageSizeMode
+
  shapes: Shape[]
  connectors: Connector[]
  selectedIds: string[]
@@ -3298,6 +3458,14 @@ export interface CanvasStageProps {
  statusMessage: string
  canvasWidth: number
  canvasHeight: number
+
+ onSelectPage: (pageId: string) => void
+ onAddPage: () => void
+ onDuplicatePage: (pageId: string) => void
+ onRenamePage: (pageId: string, newName: string) => void
+ onMovePage: (pageId: string, direction: "left" | "right") => void
+ onRemovePage: (pageId: string) => void
+
  onRegisterSvgRef: (el: SVGSVGElement) => void
  onCanvasPointerDown: (e: PointerEvent) => void
  onCanvasPointerMove: (e: PointerEvent) => void
@@ -3547,18 +3715,21 @@ export default function CanvasStage(props: CanvasStageProps) {
      flex: 1,
      overflow: "auto",
      display: "flex",
-     padding: "28px",
+     padding: props.pageSizeMode === "unbounded" ? "0px" : "28px",
     }}
    >
     <div
      style={{
-      margin: "auto",
+      margin: props.pageSizeMode === "unbounded" ? "0" : "auto",
       width: `${props.canvasWidth * props.zoom}px`,
       height: `${props.canvasHeight * props.zoom}px`,
-      "box-shadow": props.darkMode
-       ? "0 16px 36px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(148, 163, 184, 0.14)"
-       : "0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.08)",
-      "border-radius": "4px",
+      "box-shadow":
+       props.pageSizeMode === "unbounded"
+        ? "none"
+        : props.darkMode
+          ? "0 16px 36px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(148, 163, 184, 0.14)"
+          : "0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.08)",
+      "border-radius": props.pageSizeMode === "unbounded" ? "0px" : "4px",
       "background-color": props.canvasBg,
       flex: "none",
      }}
@@ -4570,6 +4741,20 @@ export default function CanvasStage(props: CanvasStageProps) {
     </div>
    </div>
 
+   {/* マルチページタブバー */}
+   <PageTabBar
+    theme={props.theme}
+    darkMode={props.darkMode}
+    pages={props.pages}
+    activePageId={props.activePageId}
+    onSelectPage={props.onSelectPage}
+    onAddPage={props.onAddPage}
+    onDuplicatePage={props.onDuplicatePage}
+    onRenamePage={props.onRenamePage}
+    onMovePage={props.onMovePage}
+    onRemovePage={props.onRemovePage}
+   />
+
    {/* 下部ステータスバー */}
    <div
     style={{
@@ -4584,14 +4769,18 @@ export default function CanvasStage(props: CanvasStageProps) {
     }}
    >
     <div>
-     アートボード: {props.canvasWidth} × {props.canvasHeight}px ｜ 要素:{" "}
-     {props.shapes.length}個 ｜ コネクタ: {props.connectors.length}本
+     アートボード:{" "}
+     {props.pageSizeMode === "unbounded"
+      ? "指定なし (フリーサイズ)"
+      : `${props.canvasWidth} × ${props.canvasHeight}px`}{" "}
+     ｜ 要素: {props.shapes.length}個 ｜ コネクタ: {props.connectors.length}本
     </div>
     <div>
      ダブルクリックでラベル編集 ・ オレンジ点で線経由点調整 ・ Ctrl/Cmd+Z
      で元に戻す
     </div>
    </div>
+
   </div>
  )
 }
@@ -4612,11 +4801,14 @@ import type {
  ConnectorAnchorMode,
  ConnectorEdgeEndType,
  ConnectorLineType,
+ ConnectorPort,
+ ConnectorStrokeStyle,
  EditorTheme,
  Shape,
  ShapeBorderStyle,
  TextAlignType,
 } from "../types"
+
 import {
  COLOR_SWATCHES,
  DEFAULT_BORDER_COLOR,
@@ -6826,6 +7018,232 @@ export default function InspectorPanel(props: InspectorPanelProps) {
 
 
 ##############################################
+### src/svg-editor/components/PageTabBar.tsx 
+##############################################
+
+```tsx:src/svg-editor/components/PageTabBar.tsx
+
+import { createSignal, For, Show } from "solid-js"
+import type { EditorPage, EditorTheme } from "../types"
+import { getInputStyle, getToolBtnStyle } from "../styles"
+
+export interface PageTabBarProps {
+ theme: EditorTheme
+ darkMode: boolean
+ pages: EditorPage[]
+ activePageId: string
+ onSelectPage: (pageId: string) => void
+ onAddPage: () => void
+ onDuplicatePage: (pageId: string) => void
+ onRenamePage: (pageId: string, newName: string) => void
+ onMovePage: (pageId: string, direction: "left" | "right") => void
+ onRemovePage: (pageId: string) => void
+}
+
+export default function PageTabBar(props: PageTabBarProps) {
+ const [renamingId, setRenamingId] = createSignal<string | null>(null)
+ const [draftName, setDraftName] = createSignal<string>("")
+
+ const activeIndex = () =>
+  props.pages.findIndex((p) => p.id === props.activePageId)
+
+ const startRename = (page: EditorPage) => {
+  setRenamingId(page.id)
+  setDraftName(page.name)
+ }
+
+ const commitRename = () => {
+  const id = renamingId()
+  if (!id) return
+  const trimmed = draftName().trim()
+  if (trimmed) {
+   props.onRenamePage(id, trimmed)
+  }
+  setRenamingId(null)
+ }
+
+ const smallBtn = (disabled = false) => ({
+  ...getToolBtnStyle(props.theme, false, disabled),
+  padding: "3px 8px",
+  "font-size": "11px",
+ })
+
+ return (
+  <div
+   style={{
+    display: "flex",
+    "align-items": "center",
+    "justify-content": "space-between",
+    gap: "8px",
+    padding: "5px 12px",
+    "background-color": props.theme.surfaceAlt,
+    "border-top": `1px solid ${props.theme.border}`,
+    "overflow-x": "auto",
+    "flex-shrink": 0,
+   }}
+  >
+   {/* 左側：ページタブ一覧 ＋ 新規追加ボタン */}
+   <div
+    style={{
+     display: "flex",
+     "align-items": "center",
+     gap: "5px",
+     "overflow-x": "auto",
+    }}
+   >
+    <For each={props.pages}>
+     {(page) => {
+      const isActive = () => page.id === props.activePageId
+      const isRenaming = () => renamingId() === page.id
+      return (
+       <div
+        onClick={() => {
+         if (!isRenaming()) {
+          props.onSelectPage(page.id)
+         }
+        }}
+        onDblClick={() => startRename(page)}
+        title="クリックで切替 / ダブルクリックでページ名変更"
+        style={{
+         display: "inline-flex",
+         "align-items": "center",
+         gap: "6px",
+         padding: "4px 10px",
+         "border-radius": "6px",
+         "font-size": "12px",
+         "font-weight": isActive() ? "700" : "500",
+         cursor: "pointer",
+         "white-space": "nowrap",
+         border: isActive()
+          ? `1px solid ${props.theme.activeBorder}`
+          : `1px solid ${props.theme.border}`,
+         "background-color": isActive()
+          ? props.theme.activeBg
+          : props.theme.surface,
+         color: isActive() ? props.theme.activeText : props.theme.text,
+         transition: "all 0.12s ease",
+        }}
+       >
+        <Show
+         when={isRenaming()}
+         fallback={
+          <>
+           <span>{page.name}</span>
+           <span
+            style={{
+             "font-size": "10px",
+             color: props.theme.textMuted,
+            }}
+           >
+            (
+            {page.pageSizeMode === "unbounded"
+             ? "フリー"
+             : `${page.canvasWidth}×${page.canvasHeight}`}
+            )
+           </span>
+          </>
+         }
+        >
+         <input
+          type="text"
+          autofocus
+          value={draftName()}
+          onClick={(e) => e.stopPropagation()}
+          onInput={(e) => setDraftName(e.currentTarget.value)}
+          onBlur={commitRename}
+          onKeyDown={(e) => {
+           if (e.key === "Enter") {
+            e.preventDefault()
+            commitRename()
+           } else if (e.key === "Escape") {
+            e.preventDefault()
+            setRenamingId(null)
+           }
+          }}
+          style={{
+           ...getInputStyle(props.theme),
+           width: "110px",
+           padding: "2px 6px",
+           "font-size": "11px",
+          }}
+         />
+        </Show>
+       </div>
+      )
+     }}
+    </For>
+
+    <button
+     type="button"
+     onClick={props.onAddPage}
+     title="新しいページを追加"
+     style={{
+      ...smallBtn(false),
+      "font-weight": "700",
+     }}
+    >
+     ＋ ページ追加
+    </button>
+   </div>
+
+   {/* 右側：選択中ページの操作ボタン */}
+   <div
+    style={{
+     display: "flex",
+     "align-items": "center",
+     gap: "4px",
+     "flex-shrink": 0,
+    }}
+   >
+    <button
+     type="button"
+     style={smallBtn(activeIndex() <= 0)}
+     disabled={activeIndex() <= 0}
+     onClick={() => props.onMovePage(props.activePageId, "left")}
+     title="ページを左へ移動"
+    >
+     ◀
+    </button>
+    <button
+     type="button"
+     style={smallBtn(
+      activeIndex() === -1 || activeIndex() >= props.pages.length - 1,
+     )}
+     disabled={activeIndex() === -1 || activeIndex() >= props.pages.length - 1}
+     onClick={() => props.onMovePage(props.activePageId, "right")}
+     title="ページを右へ移動"
+    >
+     ▶
+    </button>
+    <button
+     type="button"
+     style={smallBtn(false)}
+     onClick={() => props.onDuplicatePage(props.activePageId)}
+     title="現在のページを複製"
+    >
+     複製
+    </button>
+    <button
+     type="button"
+     disabled={props.pages.length <= 1}
+     onClick={() => props.onRemovePage(props.activePageId)}
+     title="現在のページを削除"
+     style={{
+      ...smallBtn(props.pages.length <= 1),
+      color: props.pages.length > 1 ? "#ef4444" : props.theme.textSubtle,
+     }}
+    >
+     ページ削除
+    </button>
+   </div>
+  </div>
+ )
+}
+
+```
+
+
+##############################################
 ### src/svg-editor/components/SubToolbar.tsx 
 ##############################################
 
@@ -6850,7 +7268,7 @@ export interface SubToolbarProps {
  gridSize: number
  zoom: number
  canvasBg: string
-
+ pageSizeMode: "fixed" | "unbounded"
  canvasWidth: number
  canvasHeight: number
 
@@ -6871,6 +7289,7 @@ export interface SubToolbarProps {
  onResetZoom: () => void
  onChangeCanvasBg: (color: string) => void
  onChangePageSize: (width: number, height: number, label?: string) => void
+ onSetUnboundedPageSize: () => void
  onToggleOrientation: () => void
  onToggleReplaceOnImport: (checked: boolean) => void
 }
@@ -6903,37 +7322,58 @@ export default function SubToolbar(props: SubToolbarProps) {
     }}
    >
     <select
-     value={`${props.canvasWidth}x${props.canvasHeight}`}
+     value={
+      props.pageSizeMode === "unbounded"
+       ? "unbounded"
+       : `${props.canvasWidth}x${props.canvasHeight}`
+     }
      onChange={(e) => {
-      const [w, h] = e.currentTarget.value.split("x").map(Number)
+      const val = e.currentTarget.value
+      if (val === "unbounded") {
+       props.onSetUnboundedPageSize()
+       return
+      }
+      const [w, h] = val.split("x").map(Number)
       const found = PAGE_SIZE_OPTIONS.find(
-       (o) => o.width === w && o.height === h,
+       (o) => o.mode === "fixed" && o.width === w && o.height === h,
       )
       if (w && h) props.onChangePageSize(w, h, found?.label)
      }}
      style={{
       ...getInputStyle(props.theme),
       width: "auto",
-      "min-width": "135px",
+      "min-width": "155px",
      }}
-     title="ページサイズ (A4 / A3)"
+     title="ページサイズ (指定なし / A4 / A3)"
     >
      <For each={PAGE_SIZE_OPTIONS}>
       {(opt) => (
-       <option value={`${opt.width}x${opt.height}`}>{opt.label}</option>
+       <option
+        value={
+         opt.mode === "unbounded" ? "unbounded" : `${opt.width}x${opt.height}`
+        }
+       >
+        {opt.label}
+       </option>
       )}
      </For>
     </select>
 
     <button
      type="button"
-     style={btn()}
+     style={btn(false, props.pageSizeMode === "unbounded")}
+     disabled={props.pageSizeMode === "unbounded"}
      onClick={props.onToggleOrientation}
-     title="縦向き / 横向きを切り替え"
+     title={
+      props.pageSizeMode === "unbounded"
+       ? "フリーサイズモードでは縦横切替は不要です"
+       : "縦向き / 横向きを切り替え"
+     }
     >
      {props.canvasWidth >= props.canvasHeight ? "▭ 横" : "▯ 縦"}
     </button>
    </div>
+
    <div
     style={{
      display: "flex",
@@ -7706,6 +8146,7 @@ import type {
  Connector,
  DiagramPresetType,
  DragMode,
+ EditorPage,
  HistorySnapshot,
  MarqueeBox,
  OrderDirection,
@@ -7730,10 +8171,13 @@ import {
  MIN_SIZE,
  MIN_ZOOM,
  PASTE_STEP,
+ UNBOUNDED_CANVAS_MIN_HEIGHT,
+ UNBOUNDED_CANVAS_MIN_WIDTH,
  ZOOM_STEP,
 } from "./constants"
 import {
  cloneShapeWithNewIds,
+ computeAutoCanvasSize,
  getHiddenShapeIdsByCollapsedLanes,
  getShapeArea,
  getShapeBounds,
@@ -7744,7 +8188,7 @@ import {
 import { createDiagramPreset } from "./presets"
 import {
  generateSvgCode,
- parseJsonToShapes,
+ parseJsonToPages,
  parseSvgToShapes,
 } from "./serializer"
 import { getEditorTheme } from "./styles"
@@ -7879,12 +8323,10 @@ const INITIAL_CONNECTORS: Connector[] = [
   waypoint: null,
  },
 ]
+
 interface EditorDocumentState {
- shapes: Shape[]
- connectors: Connector[]
- canvasBg: string
- canvasWidth: number
- canvasHeight: number
+ pages: EditorPage[]
+ activePageId: string
 }
 
 const mutateShapeTranslate = (s: Shape, dx: number, dy: number) => {
@@ -7911,14 +8353,28 @@ const mutateShapeTranslate = (s: Shape, dx: number, dy: number) => {
 }
 
 export default function SvgEditor() {
+ const initialPageId = "page-1"
  const [doc, setDoc] = createStore<EditorDocumentState>({
-  shapes: structuredClone(INITIAL_SHAPES),
-  connectors: structuredClone(INITIAL_CONNECTORS),
-  canvasBg: DEFAULT_LIGHT_CANVAS_BG,
-  canvasWidth: CANVAS_WIDTH,
-  canvasHeight: CANVAS_HEIGHT,
+  pages: [
+   {
+    id: initialPageId,
+    name: "ページ 1",
+    shapes: structuredClone(INITIAL_SHAPES),
+    connectors: structuredClone(INITIAL_CONNECTORS),
+    canvasBg: DEFAULT_LIGHT_CANVAS_BG,
+    pageSizeMode: "fixed",
+    canvasWidth: CANVAS_WIDTH,
+    canvasHeight: CANVAS_HEIGHT,
+   },
+  ],
+  activePageId: initialPageId,
  })
 
+ const activePageIndex = () => {
+  const idx = doc.pages.findIndex((p) => p.id === doc.activePageId)
+  return idx >= 0 ? idx : 0
+ }
+ const activePage = () => doc.pages[activePageIndex()]
  const [darkMode, setDarkMode] = createSignal<boolean>(false)
  const [undoStack, setUndoStack] = createSignal<HistorySnapshot[]>([])
  const [redoStack, setRedoStack] = createSignal<HistorySnapshot[]>([])
@@ -7980,11 +8436,8 @@ export default function SvgEditor() {
  const restoreSnapshot = (snap: HistorySnapshot) => {
   const cloned = structuredClone(snap)
   setDoc((draft) => {
-   reconcile(cloned.shapes, "id")(draft.shapes)
-   reconcile(cloned.connectors, "id")(draft.connectors)
-   draft.canvasBg = cloned.canvasBg
-   draft.canvasWidth = cloned.canvasWidth
-   draft.canvasHeight = cloned.canvasHeight
+   reconcile(cloned.pages, "id")(draft.pages)
+   draft.activePageId = cloned.activePageId
   })
   setSelectedIds([])
   setSelectedConnectorId(null)
@@ -8013,12 +8466,136 @@ export default function SvgEditor() {
   notify("操作をやり直しました")
  }
 
- const changePageSize = (width: number, height: number, label?: string) => {
-  if (doc.canvasWidth === width && doc.canvasHeight === height) return
+ // マルチページ操作
+ const selectPage = (pageId: string) => {
+  if (doc.activePageId === pageId) return
+  if (!doc.pages.some((p) => p.id === pageId)) return
+  setDoc((draft) => {
+   draft.activePageId = pageId
+  })
+  setSelectedIds([])
+  setSelectedConnectorId(null)
+  setEditingShapeId(null)
+  setConnectMode(false)
+  setConnectSourceId(null)
+ }
+
+ const addPage = () => {
+  pushHistory()
+  const current = activePage()
+  const newId = crypto.randomUUID()
+  const newPage: EditorPage = {
+   id: newId,
+   name: `ページ ${doc.pages.length + 1}`,
+   shapes: [],
+   connectors: [],
+   canvasBg: current.canvasBg,
+   pageSizeMode: current.pageSizeMode,
+   canvasWidth: current.canvasWidth,
+   canvasHeight: current.canvasHeight,
+  }
+  setDoc((draft) => {
+   draft.pages.push(newPage)
+   draft.activePageId = newId
+  })
+  setSelectedIds([])
+  setSelectedConnectorId(null)
+  setEditingShapeId(null)
+  notify(`「${newPage.name}」を追加しました`)
+ }
+
+ const duplicatePage = (pageId: string) => {
+  const idx = doc.pages.findIndex((p) => p.id === pageId)
+  if (idx === -1) return
+  pushHistory()
+  const src = snapshot(doc.pages[idx])
+  const idMap = new Map<string, string>()
+  const clonedShapes = src.shapes.map((s) => {
+   const c = cloneShapeWithNewIds(s)
+   idMap.set(s.id, c.id)
+   return c
+  })
+  const clonedConnectors = src.connectors.map((c) => ({
+   ...structuredClone(c),
+   id: crypto.randomUUID(),
+   fromId: idMap.get(c.fromId) ?? c.fromId,
+   toId: idMap.get(c.toId) ?? c.toId,
+  }))
+  const newId = crypto.randomUUID()
+  const duplicated: EditorPage = {
+   id: newId,
+   name: `${src.name} のコピー`,
+   shapes: clonedShapes,
+   connectors: clonedConnectors,
+   canvasBg: src.canvasBg,
+   pageSizeMode: src.pageSizeMode,
+   canvasWidth: src.canvasWidth,
+   canvasHeight: src.canvasHeight,
+  }
+  setDoc((draft) => {
+   draft.pages.splice(idx + 1, 0, duplicated)
+   draft.activePageId = newId
+  })
+  setSelectedIds([])
+  setSelectedConnectorId(null)
+  notify(`「${duplicated.name}」を作成しました`)
+ }
+
+ const renamePage = (pageId: string, newName: string) => {
+  const idx = doc.pages.findIndex((p) => p.id === pageId)
+  if (idx === -1 || doc.pages[idx].name === newName) return
   pushHistory()
   setDoc((draft) => {
-   draft.canvasWidth = width
-   draft.canvasHeight = height
+   draft.pages[idx].name = newName
+  })
+ }
+
+ const movePage = (pageId: string, direction: "left" | "right") => {
+  const idx = doc.pages.findIndex((p) => p.id === pageId)
+  if (idx === -1) return
+  const targetIdx = direction === "left" ? idx - 1 : idx + 1
+  if (targetIdx < 0 || targetIdx >= doc.pages.length) return
+  pushHistory()
+  setDoc((draft) => {
+   const [moved] = draft.pages.splice(idx, 1)
+   draft.pages.splice(targetIdx, 0, moved)
+  })
+ }
+
+ const removePage = (pageId: string) => {
+  if (doc.pages.length <= 1) return
+  const idx = doc.pages.findIndex((p) => p.id === pageId)
+  if (idx === -1) return
+  pushHistory()
+  const removedName = doc.pages[idx].name
+  const nextIdx = idx > 0 ? idx - 1 : 0
+  setDoc((draft) => {
+   draft.pages.splice(idx, 1)
+   if (draft.activePageId === pageId) {
+    draft.activePageId = draft.pages[nextIdx].id
+   }
+  })
+  setSelectedIds([])
+  setSelectedConnectorId(null)
+  setEditingShapeId(null)
+  notify(`「${removedName}」を削除しました`)
+ }
+
+ const changePageSize = (width: number, height: number, label?: string) => {
+  const page = activePage()
+  if (
+   page.pageSizeMode === "fixed" &&
+   page.canvasWidth === width &&
+   page.canvasHeight === height
+  ) {
+   return
+  }
+  pushHistory()
+  const pIdx = activePageIndex()
+  setDoc((draft) => {
+   draft.pages[pIdx].pageSizeMode = "fixed"
+   draft.pages[pIdx].canvasWidth = width
+   draft.pages[pIdx].canvasHeight = height
   })
   notify(
    label
@@ -8027,23 +8604,45 @@ export default function SvgEditor() {
   )
  }
 
+ const setUnboundedPageSize = () => {
+  const page = activePage()
+  if (page.pageSizeMode === "unbounded") return
+  pushHistory()
+  const pIdx = activePageIndex()
+  setDoc((draft) => {
+   draft.pages[pIdx].pageSizeMode = "unbounded"
+   draft.pages[pIdx].canvasWidth = Math.max(
+    UNBOUNDED_CANVAS_MIN_WIDTH,
+    draft.pages[pIdx].canvasWidth,
+   )
+   draft.pages[pIdx].canvasHeight = Math.max(
+    UNBOUNDED_CANVAS_MIN_HEIGHT,
+    draft.pages[pIdx].canvasHeight,
+   )
+  })
+  notify("ページサイズを「指定なし (フリーサイズ)」に変更しました")
+ }
+
  const togglePageOrientation = () => {
-  const w = doc.canvasWidth
-  const h = doc.canvasHeight
+  const page = activePage()
+  if (page.pageSizeMode === "unbounded") return
+  const w = page.canvasWidth
+  const h = page.canvasHeight
   changePageSize(h, w, h > w ? "縦向き (Portrait)" : "横向き (Landscape)")
  }
 
  const toggleDarkMode = () => {
   const next = !darkMode()
   setDarkMode(next)
-  const currentBg = doc.canvasBg.toLowerCase()
+  const pIdx = activePageIndex()
+  const currentBg = activePage().canvasBg.toLowerCase()
   if (next && currentBg === DEFAULT_LIGHT_CANVAS_BG.toLowerCase()) {
    setDoc((draft) => {
-    draft.canvasBg = DEFAULT_DARK_CANVAS_BG
+    draft.pages[pIdx].canvasBg = DEFAULT_DARK_CANVAS_BG
    })
   } else if (!next && currentBg === DEFAULT_DARK_CANVAS_BG.toLowerCase()) {
    setDoc((draft) => {
-    draft.canvasBg = DEFAULT_LIGHT_CANVAS_BG
+    draft.pages[pIdx].canvasBg = DEFAULT_LIGHT_CANVAS_BG
    })
   }
   notify(next ? "ダークモードに切り替えました" : "ライトモードに切り替えました")
@@ -8063,35 +8662,38 @@ export default function SvgEditor() {
  const singleSelectedShape = () => {
   const ids = selectedIds()
   if (ids.length !== 1) return null
-  return doc.shapes.find((s) => s.id === ids[0]) || null
+  return activePage().shapes.find((s) => s.id === ids[0]) || null
  }
 
  const singleSelectedIndex = () => {
   const ids = selectedIds()
   if (ids.length !== 1) return -1
-  return doc.shapes.findIndex((s) => s.id === ids[0])
+  return activePage().shapes.findIndex((s) => s.id === ids[0])
  }
 
  const selectedConnector = () => {
   const cid = selectedConnectorId()
   if (!cid) return null
-  return doc.connectors.find((c) => c.id === cid) || null
+  return activePage().connectors.find((c) => c.id === cid) || null
  }
 
  const editingShape = () => {
   const eid = editingShapeId()
   if (!eid) return null
-  return doc.shapes.find((s) => s.id === eid) || null
+  return activePage().shapes.find((s) => s.id === eid) || null
  }
 
  const hasSelectedGroup = () =>
-  doc.shapes.some((s) => selectedIds().includes(s.id) && s.type === "group")
+  activePage().shapes.some(
+   (s) => selectedIds().includes(s.id) && s.type === "group",
+  )
 
  const toSvgCoords = (clientX: number, clientY: number) => {
   if (!svgRef) return { x: clientX, y: clientY }
   const rect = svgRef.getBoundingClientRect()
-  const scaleX = rect.width > 0 ? rect.width / doc.canvasWidth : zoom()
-  const scaleY = rect.height > 0 ? rect.height / doc.canvasHeight : zoom()
+  const page = activePage()
+  const scaleX = rect.width > 0 ? rect.width / page.canvasWidth : zoom()
+  const scaleY = rect.height > 0 ? rect.height / page.canvasHeight : zoom()
   return {
    x: (clientX - rect.left) / (scaleX || 1),
    y: (clientY - rect.top) / (scaleY || 1),
@@ -8099,10 +8701,11 @@ export default function SvgEditor() {
  }
 
  const bringSmallShapesToFront = () => {
-  if (doc.shapes.length < 2) return
+  if (activePage().shapes.length < 2) return
   pushHistory()
+  const pIdx = activePageIndex()
   setDoc((draft) => {
-   draft.shapes.sort((a, b) => {
+   draft.pages[pIdx].shapes.sort((a, b) => {
     if (a.type === "lane" && b.type !== "lane") return -1
     if (b.type === "lane" && a.type !== "lane") return 1
     return getShapeArea(b) - getShapeArea(a)
@@ -8114,7 +8717,7 @@ export default function SvgEditor() {
  const alignSelectedShapes = (mode: AlignType) => {
   const ids = selectedIds()
   if (ids.length < 2) return
-  const targetShapes = doc.shapes.filter((s) => ids.includes(s.id))
+  const targetShapes = activePage().shapes.filter((s) => ids.includes(s.id))
   if (targetShapes.length < 2) return
 
   pushHistory()
@@ -8177,15 +8780,15 @@ export default function SvgEditor() {
    }
   }
 
+  const pIdx = activePageIndex()
   setDoc((draft) => {
-   for (const s of draft.shapes) {
+   for (const s of draft.pages[pIdx].shapes) {
     const d = deltaMap.get(s.id)
     if (d) mutateShapeTranslate(s, d.dx, d.dy)
    }
   })
   notify("選択要素を整列・配置しました")
  }
-
  const createConnector = (fromId: string, toId: string, label = "") => {
   if (fromId === toId) {
    notify("同じ要素同士は接続できません")
@@ -8206,8 +8809,9 @@ export default function SvgEditor() {
    label,
    waypoint: null,
   }
+  const pIdx = activePageIndex()
   setDoc((draft) => {
-   draft.connectors.push(newConn)
+   draft.pages[pIdx].connectors.push(newConn)
   })
   setSelectedConnectorId(newConn.id)
   setSelectedIds([])
@@ -8225,10 +8829,11 @@ export default function SvgEditor() {
   recordHistory = false,
  ) => {
   if (recordHistory) pushHistory()
-  const idx = doc.connectors.findIndex((c) => c.id === id)
+  const pIdx = activePageIndex()
+  const idx = doc.pages[pIdx].connectors.findIndex((c) => c.id === id)
   if (idx === -1) return
   setDoc((draft) => {
-   const target = draft.connectors[idx]
+   const target = draft.pages[pIdx].connectors[idx]
    Object.assign(target, updates)
    if (target.anchorMode === "center") {
     target.startEdgeEndType = "none"
@@ -8239,8 +8844,11 @@ export default function SvgEditor() {
 
  const removeConnector = (id: string) => {
   pushHistory()
+  const pIdx = activePageIndex()
   setDoc((draft) => {
-   draft.connectors = draft.connectors.filter((c) => c.id !== id)
+   draft.pages[pIdx].connectors = draft.pages[pIdx].connectors.filter(
+    (c) => c.id !== id,
+   )
   })
   if (selectedConnectorId() === id) setSelectedConnectorId(null)
   notify("コネクタを削除しました")
@@ -8276,7 +8884,7 @@ export default function SvgEditor() {
   const ids = selectedIds()
   if (ids.length === 0) return
   const selectedSet = new Set(ids)
-  const copied = snapshot(doc.shapes)
+  const copied = snapshot(activePage().shapes)
    .filter((s) => selectedSet.has(s.id))
    .map(cloneShapeWithNewIds)
   if (copied.length === 0) return
@@ -8284,6 +8892,7 @@ export default function SvgEditor() {
   setPasteCount(0)
   notify(`${copied.length} 件の要素をコピーしました`)
  }
+
  const pasteShapes = () => {
   const source = clipboardShapes()
   if (source.length === 0) return
@@ -8295,8 +8904,9 @@ export default function SvgEditor() {
   const pasted = source.map((s) =>
    translateShape(cloneShapeWithNewIds(s), offset, offset),
   )
+  const pIdx = activePageIndex()
   setDoc((draft) => {
-   draft.shapes.push(...pasted)
+   draft.pages[pIdx].shapes.push(...pasted)
   })
   setSelectedIds(pasted.map((s) => s.id))
   setSelectedConnectorId(null)
@@ -8313,15 +8923,17 @@ export default function SvgEditor() {
   if (ids.length === 0) return
   pushHistory()
   const selectedSet = new Set(ids)
+  const pIdx = activePageIndex()
   setDoc((draft) => {
-   draft.shapes = draft.shapes.filter((s) => !selectedSet.has(s.id))
-   draft.connectors = draft.connectors.filter(
+   draft.pages[pIdx].shapes = draft.pages[pIdx].shapes.filter(
+    (s) => !selectedSet.has(s.id),
+   )
+   draft.pages[pIdx].connectors = draft.pages[pIdx].connectors.filter(
     (c) => !selectedSet.has(c.fromId) && !selectedSet.has(c.toId),
    )
   })
   setSelectedIds([])
  }
-
  const handleKeyDown = (e: KeyboardEvent) => {
   const target = e.target as HTMLElement | null
   if (
@@ -8370,6 +8982,7 @@ export default function SvgEditor() {
   const baseX = snapVal(120 + Math.round(Math.random() * 80))
   const baseY = snapVal(100 + Math.round(Math.random() * 80))
   const id = crypto.randomUUID()
+  const pIdx = activePageIndex()
 
   if (type === "lane") {
    const newLane: Shape = {
@@ -8394,7 +9007,7 @@ export default function SvgEditor() {
     labelFontWeight: "bold",
    }
    setDoc((draft) => {
-    draft.shapes.unshift(newLane)
+    draft.pages[pIdx].shapes.unshift(newLane)
    })
    setSelectedIds([newLane.id])
    setSelectedConnectorId(null)
@@ -8514,20 +9127,23 @@ export default function SvgEditor() {
   }
 
   setDoc((draft) => {
-   draft.shapes.push(newShape)
+   draft.pages[pIdx].shapes.push(newShape)
   })
   setSelectedIds([newShape.id])
   setSelectedConnectorId(null)
  }
 
  const toggleLaneCollapse = (laneId: string) => {
-  const idx = doc.shapes.findIndex((s) => s.id === laneId && s.type === "lane")
+  const pIdx = activePageIndex()
+  const idx = doc.pages[pIdx].shapes.findIndex(
+   (s) => s.id === laneId && s.type === "lane",
+  )
   if (idx === -1) return
   pushHistory()
-  const target = doc.shapes[idx]
+  const target = doc.pages[pIdx].shapes[idx]
   const nextCollapsed = !target.collapsed
   setDoc((draft) => {
-   const lane = draft.shapes[idx]
+   const lane = draft.pages[pIdx].shapes[idx]
    if (nextCollapsed) {
     lane.collapsed = true
     lane.expandedHeight =
@@ -8551,6 +9167,7 @@ export default function SvgEditor() {
   const src = singleSelectedShape()
   if (!src || src.type === "lane") return
   pushHistory()
+  const page = activePage()
   const b = getShapeBounds(src)
   const w = Math.max(120, src.width || 140)
   const h = Math.max(70, src.height || 80)
@@ -8558,8 +9175,14 @@ export default function SvgEditor() {
 
   const rawX = direction === "right" ? b.maxX + gap : b.minX
   const rawY = direction === "down" ? b.maxY + gap : b.minY
-  const nextX = Math.min(doc.canvasWidth - w - 20, Math.max(20, snapVal(rawX)))
-  const nextY = Math.min(doc.canvasHeight - h - 20, Math.max(20, snapVal(rawY)))
+  const nextX =
+   page.pageSizeMode === "unbounded"
+    ? Math.max(20, snapVal(rawX))
+    : Math.min(page.canvasWidth - w - 20, Math.max(20, snapVal(rawX)))
+  const nextY =
+   page.pageSizeMode === "unbounded"
+    ? Math.max(20, snapVal(rawY))
+    : Math.min(page.canvasHeight - h - 20, Math.max(20, snapVal(rawY)))
 
   const nextNode: Shape = {
    id: crypto.randomUUID(),
@@ -8595,21 +9218,22 @@ export default function SvgEditor() {
    waypoint: null,
   }
 
+  const pIdx = activePageIndex()
   setDoc((draft) => {
-   draft.shapes.push(nextNode)
-   draft.connectors.push(nextConn)
+   draft.pages[pIdx].shapes.push(nextNode)
+   draft.pages[pIdx].connectors.push(nextConn)
   })
   setSelectedIds([nextNode.id])
   setSelectedConnectorId(null)
   notify("接続済みノードを追加しました")
  }
-
  const applyDiagramPreset = (kind: DiagramPresetType) => {
   pushHistory()
   const preset = createDiagramPreset(kind)
+  const pIdx = activePageIndex()
   setDoc((draft) => {
-   draft.shapes = preset.shapes
-   draft.connectors = preset.connectors
+   draft.pages[pIdx].shapes = preset.shapes
+   draft.pages[pIdx].connectors = preset.connectors
   })
   setSelectedIds(preset.selectedIds)
   setSelectedConnectorId(null)
@@ -8622,10 +9246,11 @@ export default function SvgEditor() {
   recordHistory = false,
  ) => {
   if (recordHistory) pushHistory()
-  const idx = doc.shapes.findIndex((s) => s.id === id)
+  const pIdx = activePageIndex()
+  const idx = doc.pages[pIdx].shapes.findIndex((s) => s.id === id)
   if (idx === -1) return
   setDoc((draft) => {
-   Object.assign(draft.shapes[idx], updates)
+   Object.assign(draft.pages[pIdx].shapes[idx], updates)
   })
  }
 
@@ -8634,8 +9259,9 @@ export default function SvgEditor() {
   if (ids.length === 0) return
   pushHistory()
   const idSet = new Set(ids)
+  const pIdx = activePageIndex()
   setDoc((draft) => {
-   for (const s of draft.shapes) {
+   for (const s of draft.pages[pIdx].shapes) {
     if (idSet.has(s.id)) Object.assign(s, updates)
    }
   })
@@ -8645,7 +9271,8 @@ export default function SvgEditor() {
  const groupSelected = () => {
   const ids = selectedIds()
   if (ids.length < 2) return
-  const rawShapes = snapshot(doc.shapes)
+  const pIdx = activePageIndex()
+  const rawShapes = snapshot(doc.pages[pIdx].shapes)
   const targets = rawShapes
    .filter((s) => ids.includes(s.id) && s.type !== "lane")
    .map((s) => structuredClone(s))
@@ -8691,7 +9318,11 @@ export default function SvgEditor() {
    .filter((s) => !targetIds.has(s.id))
 
   setDoc((draft) => {
-   draft.shapes = [...remainingBefore, groupShape, ...remainingAfter]
+   draft.pages[pIdx].shapes = [
+    ...remainingBefore,
+    groupShape,
+    ...remainingAfter,
+   ]
   })
   setSelectedIds([newGroupId])
   notify(`${targets.length} 個の要素を合成しました`)
@@ -8700,11 +9331,12 @@ export default function SvgEditor() {
  const ungroupSelected = () => {
   const ids = selectedIds()
   if (ids.length === 0) return
+  const pIdx = activePageIndex()
   const nextShapes: Shape[] = []
   const nextSelected: string[] = []
   let ungroupedCount = 0
 
-  for (const s of snapshot(doc.shapes)) {
+  for (const s of snapshot(doc.pages[pIdx].shapes)) {
    if (ids.includes(s.id) && s.type === "group" && s.children) {
     for (const child of s.children) {
      nextShapes.push(structuredClone(child))
@@ -8720,7 +9352,7 @@ export default function SvgEditor() {
   if (ungroupedCount > 0) {
    pushHistory()
    setDoc((draft) => {
-    draft.shapes = nextShapes
+    draft.pages[pIdx].shapes = nextShapes
    })
    setSelectedIds(nextSelected)
    notify(`${ungroupedCount} 個の合成グループを解除しました`)
@@ -8732,8 +9364,9 @@ export default function SvgEditor() {
   if (ids.length === 0) return
   pushHistory()
   const selectedSet = new Set(ids)
+  const pIdx = activePageIndex()
   setDoc((draft) => {
-   const list = draft.shapes
+   const list = draft.pages[pIdx].shapes
    if (direction === "front") {
     const keep = list.filter((s) => !selectedSet.has(s.id))
     const move = list.filter((s) => selectedSet.has(s.id))
@@ -8924,18 +9557,20 @@ export default function SvgEditor() {
   const mode = dragMode()
   if (!mode) return
   const pt = toSvgCoords(e.clientX, e.clientY)
+  const pIdx = activePageIndex()
+  const page = doc.pages[pIdx]
 
   if (mode === "waypoint") {
    const cid = activeWaypointConnId()
    if (!cid) return
-   const idx = doc.connectors.findIndex((c) => c.id === cid)
+   const idx = page.connectors.findIndex((c) => c.id === cid)
    if (idx === -1) return
    if (!didMutateInDrag()) {
     pushHistory()
     setDidMutateInDrag(true)
    }
    setDoc((draft) => {
-    draft.connectors[idx].waypoint = {
+    draft.pages[pIdx].connectors[idx].waypoint = {
      x: snapVal(pt.x),
      y: snapVal(pt.y),
     }
@@ -8960,8 +9595,8 @@ export default function SvgEditor() {
     maxY: Math.max(nextMarquee.startY, nextMarquee.currentY),
    }
 
-   const hiddenSet = getHiddenShapeIdsByCollapsedLanes(doc.shapes)
-   const hitIds = doc.shapes
+   const hiddenSet = getHiddenShapeIdsByCollapsedLanes(page.shapes)
+   const hitIds = page.shapes
     .filter(
      (s) =>
       s.type !== "lane" &&
@@ -8979,7 +9614,7 @@ export default function SvgEditor() {
   if (mode === "resize") {
    const session = resizeSession()
    if (!session) return
-   const idx = doc.shapes.findIndex((s) => s.id === session.shapeId)
+   const idx = page.shapes.findIndex((s) => s.id === session.shapeId)
    if (idx === -1) return
    if (!didMutateInDrag()) {
     pushHistory()
@@ -8997,7 +9632,17 @@ export default function SvgEditor() {
     nextBounds,
    )
    setDoc((draft) => {
-    reconcile(scaled, "id")(draft.shapes[idx])
+    reconcile(scaled, "id")(draft.pages[pIdx].shapes[idx])
+    if (draft.pages[pIdx].pageSizeMode === "unbounded") {
+     draft.pages[pIdx].canvasWidth = Math.max(
+      draft.pages[pIdx].canvasWidth,
+      Math.ceil(nextBounds.maxX + 200),
+     )
+     draft.pages[pIdx].canvasHeight = Math.max(
+      draft.pages[pIdx].canvasHeight,
+      Math.ceil(nextBounds.maxY + 200),
+     )
+    }
    })
    return
   }
@@ -9008,8 +9653,8 @@ export default function SvgEditor() {
    const rawDy = pt.y - prevPt.y
    if (rawDx === 0 && rawDy === 0) return
 
-   const selectedSet = expandMoveTargetIds(selectedIds(), doc.shapes)
-   const firstTarget = doc.shapes.find((s) => selectedIds().includes(s.id))
+   const selectedSet = expandMoveTargetIds(selectedIds(), page.shapes)
+   const firstTarget = page.shapes.find((s) => selectedIds().includes(s.id))
 
    let moveDx = rawDx
    let moveDy = rawDy
@@ -9030,10 +9675,25 @@ export default function SvgEditor() {
    }
 
    setDoc((draft) => {
-    for (const s of draft.shapes) {
+    let maxEdgeX = 0
+    let maxEdgeY = 0
+    for (const s of draft.pages[pIdx].shapes) {
      if (selectedSet.has(s.id)) {
       mutateShapeTranslate(s, moveDx, moveDy)
+      const sb = getShapeBounds(s)
+      if (sb.maxX > maxEdgeX) maxEdgeX = sb.maxX
+      if (sb.maxY > maxEdgeY) maxEdgeY = sb.maxY
      }
+    }
+    if (draft.pages[pIdx].pageSizeMode === "unbounded") {
+     draft.pages[pIdx].canvasWidth = Math.max(
+      draft.pages[pIdx].canvasWidth,
+      Math.ceil(maxEdgeX + 200),
+     )
+     draft.pages[pIdx].canvasHeight = Math.max(
+      draft.pages[pIdx].canvasHeight,
+      Math.ceil(maxEdgeY + 200),
+     )
     }
    })
    return
@@ -9042,7 +9702,7 @@ export default function SvgEditor() {
   if (mode === "endpoint1" || mode === "endpoint2") {
    const targetId = activeEndpointId()
    if (!targetId) return
-   const idx = doc.shapes.findIndex(
+   const idx = page.shapes.findIndex(
     (s) => s.id === targetId && s.type === "line",
    )
    if (idx === -1) return
@@ -9054,13 +9714,23 @@ export default function SvgEditor() {
    const ny = snapVal(pt.y)
    setLastPointer(pt)
    setDoc((draft) => {
-    const line = draft.shapes[idx]
+    const line = draft.pages[pIdx].shapes[idx]
     if (mode === "endpoint1") {
      line.x = nx
      line.y = ny
     } else {
      line.x2 = nx
      line.y2 = ny
+    }
+    if (draft.pages[pIdx].pageSizeMode === "unbounded") {
+     draft.pages[pIdx].canvasWidth = Math.max(
+      draft.pages[pIdx].canvasWidth,
+      Math.ceil(nx + 200),
+     )
+     draft.pages[pIdx].canvasHeight = Math.max(
+      draft.pages[pIdx].canvasHeight,
+      Math.ceil(ny + 200),
+     )
     }
    })
   }
@@ -9074,14 +9744,25 @@ export default function SvgEditor() {
   setMarquee(null)
   setDidMutateInDrag(false)
  }
- const currentSvgCode = () =>
-  generateSvgCode(
-   doc.shapes,
-   doc.connectors,
-   doc.canvasBg,
-   doc.canvasWidth,
-   doc.canvasHeight,
+ const getExportDimensions = () => {
+  const page = activePage()
+  if (page.pageSizeMode === "unbounded") {
+   return computeAutoCanvasSize(page.shapes, CANVAS_WIDTH, CANVAS_HEIGHT, 48)
+  }
+  return { width: page.canvasWidth, height: page.canvasHeight }
+ }
+
+ const currentSvgCode = () => {
+  const page = activePage()
+  const dims = getExportDimensions()
+  return generateSvgCode(
+   page.shapes,
+   page.connectors,
+   page.canvasBg,
+   dims.width,
+   dims.height,
   )
+ }
 
  const triggerDownload = (
   content: string,
@@ -9102,13 +9783,14 @@ export default function SvgEditor() {
  const exportSvgFile = () => {
   triggerDownload(
    currentSvgCode(),
-   "drawing.svg",
+   `${activePage().name || "drawing"}.svg`,
    "image/svg+xml;charset=utf-8",
   )
-  notify("drawing.svg を保存しました")
+  notify("SVGファイルを保存しました")
  }
 
  const exportPngFile = () => {
+  const dims = getExportDimensions()
   const svgBlob = new Blob([currentSvgCode()], {
    type: "image/svg+xml;charset=utf-8",
   })
@@ -9117,8 +9799,8 @@ export default function SvgEditor() {
   img.onload = () => {
    const scale = 2
    const canvas = document.createElement("canvas")
-   canvas.width = doc.canvasWidth * scale
-   canvas.height = doc.canvasHeight * scale
+   canvas.width = dims.width * scale
+   canvas.height = dims.height * scale
    const ctx = canvas.getContext("2d")
    if (ctx) {
     ctx.scale(scale, scale)
@@ -9128,12 +9810,12 @@ export default function SvgEditor() {
       const pngUrl = URL.createObjectURL(pngBlob)
       const a = document.createElement("a")
       a.href = pngUrl
-      a.download = "drawing.png"
+      a.download = `${activePage().name || "drawing"}.png`
       document.body.appendChild(a)
       a.click()
       a.remove()
       URL.revokeObjectURL(pngUrl)
-      notify("drawing.png (2x) を保存しました")
+      notify("PNG (2x) を保存しました")
      }
     }, "image/png")
    }
@@ -9147,14 +9829,27 @@ export default function SvgEditor() {
  }
 
  const exportJsonFile = () => {
+  const current = activePage()
   const payload = JSON.stringify(
    {
-    version: 9,
-    width: doc.canvasWidth,
-    height: doc.canvasHeight,
-    backgroundColor: doc.canvasBg,
-    shapes: snapshot(doc.shapes),
-    connectors: snapshot(doc.connectors),
+    version: 10,
+    activePageId: doc.activePageId,
+    pages: snapshot(doc.pages).map((p) => ({
+     id: p.id,
+     name: p.name,
+     pageSizeMode: p.pageSizeMode,
+     width: p.canvasWidth,
+     height: p.canvasHeight,
+     backgroundColor: p.canvasBg,
+     shapes: p.shapes,
+     connectors: p.connectors,
+    })),
+    // 後方互換フィールド（アクティブページ）
+    width: current.canvasWidth,
+    height: current.canvasHeight,
+    backgroundColor: current.canvasBg,
+    shapes: snapshot(current.shapes),
+    connectors: snapshot(current.connectors),
    },
    null,
    2,
@@ -9164,7 +9859,7 @@ export default function SvgEditor() {
    "drawing-project.json",
    "application/json;charset=utf-8",
   )
-  notify("drawing-project.json を保存しました")
+  notify(`drawing-project.json（全${doc.pages.length}ページ）を保存しました`)
  }
 
  const handleFileChange = async (e: Event) => {
@@ -9175,70 +9870,65 @@ export default function SvgEditor() {
   try {
    const text = await file.text()
    const lowerName = file.name.toLowerCase()
-   let importedShapes: Shape[] = []
-   let importedConnectors: Connector[] = []
-   let importedBg: string | undefined
-   let importedWidth: number | undefined
-   let importedHeight: number | undefined
+   const pIdx = activePageIndex()
 
    if (lowerName.endsWith(".json") || file.type === "application/json") {
-    const parsed = parseJsonToShapes(text)
-    importedShapes = parsed.importedShapes
-    importedConnectors = parsed.importedConnectors
-    importedBg = parsed.importedBg
-    importedWidth = parsed.importedWidth
-    importedHeight = parsed.importedHeight
-   } else if (lowerName.endsWith(".svg") || file.type.includes("svg")) {
-    const parsed = parseSvgToShapes(text)
-    importedShapes = parsed.importedShapes
-    importedConnectors = parsed.importedConnectors
-    importedBg = parsed.importedBg
-    importedWidth = parsed.importedWidth
-    importedHeight = parsed.importedHeight
-   } else {
-    try {
-     const parsed = parseSvgToShapes(text)
-     importedShapes = parsed.importedShapes
-     importedConnectors = parsed.importedConnectors
-     importedBg = parsed.importedBg
-     importedWidth = parsed.importedWidth
-     importedHeight = parsed.importedHeight
-    } catch {
-     const parsed = parseJsonToShapes(text)
-     importedShapes = parsed.importedShapes
-     importedConnectors = parsed.importedConnectors
-     importedBg = parsed.importedBg
-     importedWidth = parsed.importedWidth
-     importedHeight = parsed.importedHeight
+    const parsed = parseJsonToPages(text, activePage().canvasBg)
+    if (parsed.pages.length === 0) {
+     notify("読み込めるページデータが見つかりませんでした")
+     return
     }
-   }
-
-   if (importedShapes.length === 0) {
-    notify("読み込める図形要素が見つかりませんでした")
+    pushHistory()
+    if (replaceOnImport()) {
+     setDoc((draft) => {
+      draft.pages = parsed.pages
+      draft.activePageId = parsed.activePageId ?? parsed.pages[0].id
+     })
+     setSelectedIds(parsed.pages[0].shapes.map((s) => s.id))
+     setSelectedConnectorId(null)
+     notify(`${file.name} から ${parsed.pages.length} ページを読み込みました`)
+    } else {
+     setDoc((draft) => {
+      draft.pages.push(...parsed.pages)
+      draft.activePageId = parsed.pages[0].id
+     })
+     setSelectedIds([])
+     setSelectedConnectorId(null)
+     notify(`${file.name} の ${parsed.pages.length} ページを末尾に追加しました`)
+    }
     return
    }
 
+   // SVGファイル読み込み
+   const parsedSvg = parseSvgToShapes(text)
+   if (parsedSvg.importedShapes.length === 0) {
+    notify("読み込める図形要素が見つかりませんでした")
+    return
+   }
    pushHistory()
    if (replaceOnImport()) {
     setDoc((draft) => {
-     draft.shapes = importedShapes
-     draft.connectors = importedConnectors
-     if (importedBg) draft.canvasBg = importedBg
-     if (importedWidth && importedHeight) {
-      draft.canvasWidth = importedWidth
-      draft.canvasHeight = importedHeight
+     draft.pages[pIdx].shapes = parsedSvg.importedShapes
+     draft.pages[pIdx].connectors = parsedSvg.importedConnectors
+     if (parsedSvg.importedBg) {
+      draft.pages[pIdx].canvasBg = parsedSvg.importedBg
+     }
+     if (parsedSvg.importedWidth && parsedSvg.importedHeight) {
+      draft.pages[pIdx].pageSizeMode = "fixed"
+      draft.pages[pIdx].canvasWidth = parsedSvg.importedWidth
+      draft.pages[pIdx].canvasHeight = parsedSvg.importedHeight
      }
     })
    } else {
     setDoc((draft) => {
-     draft.shapes.push(...importedShapes)
-     draft.connectors.push(...importedConnectors)
+     draft.pages[pIdx].shapes.push(...parsedSvg.importedShapes)
+     draft.pages[pIdx].connectors.push(...parsedSvg.importedConnectors)
     })
    }
-   setSelectedIds(importedShapes.map((s) => s.id))
+   setSelectedIds(parsedSvg.importedShapes.map((s) => s.id))
    setSelectedConnectorId(null)
    notify(
-    `${file.name} から ${importedShapes.length} 件の要素と ${importedConnectors.length} 件のコネクタを読み込みました`,
+    `${file.name} から ${parsedSvg.importedShapes.length} 件の要素と ${parsedSvg.importedConnectors.length} 件のコネクタを読み込みました`,
    )
   } catch (err) {
    const message =
@@ -9378,9 +10068,10 @@ export default function SvgEditor() {
     snapEnabled={snapEnabled()}
     gridSize={gridSize()}
     zoom={zoom()}
-    canvasBg={doc.canvasBg}
-    canvasWidth={doc.canvasWidth}
-    canvasHeight={doc.canvasHeight}
+    canvasBg={activePage().canvasBg}
+    pageSizeMode={activePage().pageSizeMode}
+    canvasWidth={activePage().canvasWidth}
+    canvasHeight={activePage().canvasHeight}
     replaceOnImport={replaceOnImport()}
     onUndo={undo}
     onRedo={redo}
@@ -9398,11 +10089,13 @@ export default function SvgEditor() {
     onResetZoom={resetZoom}
     onChangeCanvasBg={(color) => {
      pushHistory()
+     const pIdx = activePageIndex()
      setDoc((draft) => {
-      draft.canvasBg = color
+      draft.pages[pIdx].canvasBg = color
      })
     }}
     onChangePageSize={changePageSize}
+    onSetUnboundedPageSize={setUnboundedPageSize}
     onToggleOrientation={togglePageOrientation}
     onToggleReplaceOnImport={setReplaceOnImport}
    />
@@ -9410,21 +10103,30 @@ export default function SvgEditor() {
     <CanvasStage
      theme={theme()}
      darkMode={darkMode()}
-     shapes={doc.shapes}
-     connectors={doc.connectors}
+     pages={doc.pages}
+     activePageId={doc.activePageId}
+     pageSizeMode={activePage().pageSizeMode}
+     shapes={activePage().shapes}
+     connectors={activePage().connectors}
      selectedIds={selectedIds()}
      selectedConnectorId={selectedConnectorId()}
      editingShape={editingShape()}
      connectMode={connectMode()}
      connectSourceId={connectSourceId()}
-     canvasBg={doc.canvasBg}
-     canvasWidth={doc.canvasWidth}
-     canvasHeight={doc.canvasHeight}
+     canvasBg={activePage().canvasBg}
+     canvasWidth={activePage().canvasWidth}
+     canvasHeight={activePage().canvasHeight}
      snapEnabled={snapEnabled()}
      gridSize={gridSize()}
      zoom={zoom()}
      marquee={marquee()}
      statusMessage={statusMessage()}
+     onSelectPage={selectPage}
+     onAddPage={addPage}
+     onDuplicatePage={duplicatePage}
+     onRenamePage={renamePage}
+     onMovePage={movePage}
+     onRemovePage={removePage}
      onRegisterSvgRef={(el) => {
       svgRef = el
      }}
@@ -9461,7 +10163,7 @@ export default function SvgEditor() {
     <InspectorPanel
      theme={theme()}
      darkMode={darkMode()}
-     totalShapesCount={doc.shapes.length}
+     totalShapesCount={activePage().shapes.length}
      selectedIds={selectedIds()}
      singleSelectedShape={singleSelectedShape()}
      singleSelectedIndex={singleSelectedIndex()}

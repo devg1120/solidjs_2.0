@@ -1,6 +1,6 @@
 import { Show } from "solid-js"
-import type { DiagramPresetType, EditorTheme, Shape, ShapeType } from "../types"
-import { getInputStyle, getToolBtnStyle } from "../styles"
+import type { DiagramPresetType, EditorTheme, Shape, ShapeType } from "../../types"
+import { getInputStyle, getToolBtnStyle } from "../../styles"
 
 export interface ToolbarHeaderProps {
  theme: EditorTheme

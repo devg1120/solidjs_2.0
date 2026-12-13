@@ -58,9 +58,11 @@ import {
 } from "./serializer"
 import { getEditorTheme } from "./styles"
 import AppHeader from "./components/AppHeader"
-import Toolbar1 from "./components/Toolbar1"
-import Toolbar2 from "./components/Toolbar2"
-import SubToolbar from "./components/SubToolbar"
+//import Toolbar1 from "./components/Toolbar1"
+import FileMenubar from "./components/toolbar/FileMenubar"
+//import Toolbar2 from "./components/Toolbar2"
+import ShapesMenubar from "./components/toolbar/ShapesMenubar"
+import OperationToolbar from "./components/toolbar/OperationToolbar"
 import CanvasStage from "./components/CanvasStage"
 import InspectorPanel from "./components/InspectorPanel"
 import SvgCodeModal from "./components/SvgCodeModal"
@@ -1862,7 +1864,7 @@ export default function SvgEditor() {
     onFileChange={handleFileChange}
     onToggleSvgModal={() => setShowSvgModal((v) => !v)}
    />
-   <Toolbar1
+   <FileMenubar
     theme={theme()}
     darkMode={darkMode()}
     connectMode={connectMode()}
@@ -1892,37 +1894,7 @@ export default function SvgEditor() {
     onFileChange={handleFileChange}
     onToggleSvgModal={() => setShowSvgModal((v) => !v)}
    />
-   <Toolbar2
-    theme={theme()}
-    darkMode={darkMode()}
-    connectMode={connectMode()}
-    selectedIdsCount={selectedIds().length}
-    singleSelectedShape={singleSelectedShape()}
-    presetType={presetType()}
-    showSvgModal={showSvgModal()}
-    onAddShape={(type) => addShape(type)}
-    onToggleConnectMode={() => {
-     const next = !connectMode()
-     setConnectMode(next)
-     setConnectSourceId(null)
-     notify(
-      next
-       ? "コネクタ接続モード: 始点となる要素をクリックしてください"
-       : "コネクタ接続モードを終了しました",
-     )
-    }}
-    onConnectSelectedTwo={connectSelectedTwoShapes}
-    onAddConnectedNode={addConnectedNodeFromSelected}
-    onChangePresetType={setPresetType}
-    onApplyPreset={applyDiagramPreset}
-    onToggleDarkMode={toggleDarkMode}
-    onExportSvg={exportSvgFile}
-    onExportPng={exportPngFile}
-    onExportJson={exportJsonFile}
-    onFileChange={handleFileChange}
-    onToggleSvgModal={() => setShowSvgModal((v) => !v)}
-   />
-   <SubToolbar
+   <OperationToolbar
     theme={theme()}
     darkMode={darkMode()}
     undoCount={undoStack().length}
@@ -1966,6 +1938,45 @@ export default function SvgEditor() {
     onToggleOrientation={togglePageOrientation}
     onToggleReplaceOnImport={setReplaceOnImport}
    />
+
+
+   <ShapesMenubar
+    theme={theme()}
+    darkMode={darkMode()}
+    connectMode={connectMode()}
+    selectedIdsCount={selectedIds().length}
+    singleSelectedShape={singleSelectedShape()}
+    presetType={presetType()}
+    showSvgModal={showSvgModal()}
+    onAddShape={(type) => addShape(type)}
+    onToggleConnectMode={() => {
+     const next = !connectMode()
+     setConnectMode(next)
+     setConnectSourceId(null)
+     notify(
+      next
+       ? "コネクタ接続モード: 始点となる要素をクリックしてください"
+       : "コネクタ接続モードを終了しました",
+     )
+    }}
+    onConnectSelectedTwo={connectSelectedTwoShapes}
+    onAddConnectedNode={addConnectedNodeFromSelected}
+    onChangePresetType={setPresetType}
+    onApplyPreset={applyDiagramPreset}
+    onToggleDarkMode={toggleDarkMode}
+    onExportSvg={exportSvgFile}
+    onExportPng={exportPngFile}
+    onExportJson={exportJsonFile}
+    onFileChange={handleFileChange}
+    onToggleSvgModal={() => setShowSvgModal((v) => !v)}
+   />
+
+
+
+
+
+
+
    <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
     <CanvasStage
      theme={theme()}

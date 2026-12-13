@@ -1,7 +1,7 @@
 import { For } from "solid-js"
-import type { EditorTheme, OrderDirection } from "../types"
-import { BG_PRESETS, MAX_ZOOM, MIN_ZOOM, PAGE_SIZE_OPTIONS } from "../constants"
-import { getInputStyle, getToolBtnStyle } from "../styles"
+import type { EditorTheme, OrderDirection } from "../../types"
+import { BG_PRESETS, MAX_ZOOM, MIN_ZOOM, PAGE_SIZE_OPTIONS } from "../../constants"
+import { getInputStyle, getToolBtnStyle } from "../../styles"
 
 export interface SubToolbarProps {
  theme: EditorTheme
@@ -61,67 +61,6 @@ export default function SubToolbar(props: SubToolbarProps) {
     "flex-wrap": "wrap",
    }}
   >
-   {/* ページサイズ選択・縦横切替 */}
-   <div
-    style={{
-     display: "inline-flex",
-     "align-items": "center",
-     gap: "4px",
-     "flex-shrink": "0",
-    }}
-   >
-    <select
-     value={
-      props.pageSizeMode === "unbounded"
-       ? "unbounded"
-       : `${props.canvasWidth}x${props.canvasHeight}`
-     }
-     onChange={(e) => {
-      const val = e.currentTarget.value
-      if (val === "unbounded") {
-       props.onSetUnboundedPageSize()
-       return
-      }
-      const [w, h] = val.split("x").map(Number)
-      const found = PAGE_SIZE_OPTIONS.find(
-       (o) => o.mode === "fixed" && o.width === w && o.height === h,
-      )
-      if (w && h) props.onChangePageSize(w, h, found?.label)
-     }}
-     style={{
-      ...getInputStyle(props.theme),
-      width: "auto",
-      "min-width": "155px",
-     }}
-     title="ページサイズ (指定なし / A4 / A3)"
-    >
-     <For each={PAGE_SIZE_OPTIONS}>
-      {(opt) => (
-       <option
-        value={
-         opt.mode === "unbounded" ? "unbounded" : `${opt.width}x${opt.height}`
-        }
-       >
-        {opt.label}
-       </option>
-      )}
-     </For>
-    </select>
-
-    <button
-     type="button"
-     style={btn(false, props.pageSizeMode === "unbounded")}
-     disabled={props.pageSizeMode === "unbounded"}
-     onClick={props.onToggleOrientation}
-     title={
-      props.pageSizeMode === "unbounded"
-       ? "フリーサイズモードでは縦横切替は不要です"
-       : "縦向き / 横向きを切り替え"
-     }
-    >
-     {props.canvasWidth >= props.canvasHeight ? "▭ 横" : "▯ 縦"}
-    </button>
-   </div>
 
    <div
     style={{
@@ -253,6 +192,74 @@ export default function SubToolbar(props: SubToolbarProps) {
      gap: "8px",
     }}
    >
+
+   <div
+    style={{
+     display: "inline-flex",
+     "align-items": "center",
+     gap: "4px",
+     "flex-shrink": "0",
+    }}
+   >
+    <select
+     value={
+      props.pageSizeMode === "unbounded"
+       ? "unbounded"
+       : `${props.canvasWidth}x${props.canvasHeight}`
+     }
+     onChange={(e) => {
+      const val = e.currentTarget.value
+      if (val === "unbounded") {
+       props.onSetUnboundedPageSize()
+       return
+      }
+      const [w, h] = val.split("x").map(Number)
+      const found = PAGE_SIZE_OPTIONS.find(
+       (o) => o.mode === "fixed" && o.width === w && o.height === h,
+      )
+      if (w && h) props.onChangePageSize(w, h, found?.label)
+     }}
+     style={{
+      ...getInputStyle(props.theme),
+      width: "auto",
+      "min-width": "155px",
+     }}
+     title="ページサイズ (指定なし / A4 / A3)"
+    >
+     <For each={PAGE_SIZE_OPTIONS}>
+      {(opt) => (
+       <option
+        value={
+         opt.mode === "unbounded" ? "unbounded" : `${opt.width}x${opt.height}`
+        }
+       >
+        {opt.label}
+       </option>
+      )}
+     </For>
+    </select>
+
+    <button
+     type="button"
+     style={btn(false, props.pageSizeMode === "unbounded")}
+     disabled={props.pageSizeMode === "unbounded"}
+     onClick={props.onToggleOrientation}
+     title={
+      props.pageSizeMode === "unbounded"
+       ? "フリーサイズモードでは縦横切替は不要です"
+       : "縦向き / 横向きを切り替え"
+     }
+    >
+     {props.canvasWidth >= props.canvasHeight ? "▭ 横" : "▯ 縦"}
+    </button>
+
+
+   </div>
+
+
+
+
+
     <button
      type="button"
      style={{ ...btn(props.snapEnabled), "flex-shrink": "0" }}

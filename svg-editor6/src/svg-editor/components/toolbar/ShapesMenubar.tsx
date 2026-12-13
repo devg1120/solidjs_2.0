@@ -1,6 +1,6 @@
 import { Show } from "solid-js"
-import type { DiagramPresetType, EditorTheme, Shape, ShapeType } from "../types"
-import { getInputStyle, getToolBtnStyle } from "../styles"
+import type { DiagramPresetType, EditorTheme, Shape, ShapeType } from "../../types"
+import { getInputStyle, getToolBtnStyle } from "../../styles"
 
 export interface ToolbarHeaderProps {
  theme: EditorTheme
@@ -34,20 +34,8 @@ export default function ToolbarHeader(props: ToolbarHeaderProps) {
  })
 
  return (
-  <header
-   style={{
-    display: "flex",
-    "flex-direction": "column",
-    "align-items": "stretch",
-    gap: "8px",
-    padding: "10px 16px",
-    "background-color": props.theme.surface,
-    "border-bottom": `1px solid ${props.theme.border}`,
-    "box-shadow": "0 1px 3px rgba(0, 0, 0, 0.08)",
-    "z-index": 10,
-   }}
-  >
-   {/* 2段目（左寄り）：長方形〜テンプレ挿入ツール群 */}
+<div>
+   
    <div
     style={{
      display: "flex",
@@ -55,12 +43,14 @@ export default function ToolbarHeader(props: ToolbarHeaderProps) {
      "align-items": "center",
      gap: "6px",
      padding: "4px",
+     "padding-left": "16px",
      "background-color": props.theme.surfaceAlt,
      border: `1px solid ${props.theme.border}`,
-     "border-radius": "9px",
+     //"border-radius": "9px",
      "flex-wrap": "wrap",
     }}
    >
+  
     <button
      style={btn()}
      onClick={() => props.onAddShape("rect")}
@@ -201,8 +191,8 @@ export default function ToolbarHeader(props: ToolbarHeaderProps) {
      >
       テンプレ挿入
      </button>
+     </div>
     </div>
-   </div>
-  </header>
+  </div>
  )
 }

@@ -1892,11 +1892,13 @@ export const generateSvgCode = (
     shapes: Shape[],
     connectors: Connector[],
     canvasBg: string,
+    width = CANVAS_WIDTH,
+    height = CANVAS_HEIGHT,
 ): string => {
     const hiddenSet = getHiddenShapeIdsByCollapsedLanes(shapes)
     const visibleShapes = shapes.filter((s) => !hiddenSet.has(s.id))
     const defsBlock = buildSvgDefsCode(shapes)
-    const bgRect = `  <rect x="0" y="0" width="${CANVAS_WIDTH}" height="${CANVAS_HEIGHT}" fill="${escapeXml(canvasBg)}" />`
+    const bgRect = `  <rect x="0" y="0" width="${width}" height="${height}" fill="${escapeXml(canvasBg)}" />`
     const centerConnsSvg = connectors
         .filter((c) => c.anchorMode === "center")
         .map((c) =>
@@ -1914,10 +1916,12 @@ export const generateSvgCode = (
         )
         .filter(Boolean)
         .join("\n")
-    const payload = JSON.stringify({ shapes, connectors }).replace(
-        /--/g,
-        "\\u002d\\u002d",
-    )
+    const payload = JSON.stringify({
+        width,
+        height,
+        shapes,
+        connectors,
+    }).replace(/--/g, "\\u002d\\u002d")
     const metaComment = `  <!-- svg-studio-meta: ${payload} -->`
 
     const parts = [
@@ -1930,8 +1934,9 @@ export const generateSvgCode = (
     ]
         .filter(Boolean)
         .join("\n")
-    return `<svg width="${CANVAS_WIDTH}" height="${CANVAS_HEIGHT}" xmlns="http://www.w3.org/2000/svg">\n${parts}\n</svg>`
+    return `<svg width="${width}" height="${height}" xmlns="http://w3.org">\n${parts}\n</svg>`
 }
+
 
 const parseEdgeEndType = (
     val: unknown,
@@ -2676,6 +2681,8 @@ export const parseJsonToShapes = (
     importedShapes: Shape[]
     importedConnectors: Connector[]
     importedBg?: string
+    importedWidth?: number
+    importedHeight?: number
 } => {
     const data = JSON.parse(jsonText)
     const rawShapes = Array.isArray(data) ? data : data?.shapes
@@ -2686,6 +2693,19 @@ export const parseJsonToShapes = (
         !Array.isArray(data) && typeof data?.backgroundColor === "string"
             ? data.backgroundColor
             : undefined
+    const importedWidth =
+        !Array.isArray(data) &&
+        typeof data?.width === "number" &&
+        data.width > 0
+            ? data.width
+            : undefined
+    const importedHeight =
+        !Array.isArray(data) &&
+        typeof data?.height === "number" &&
+        data.height > 0
+            ? data.height
+            : undefined
+
     const idMap = new Map<string, string>()
     const importedShapes = normalizeJsonShapes(rawShapes, idMap)
     const rawConnectors =
@@ -2698,8 +2718,11 @@ export const parseJsonToShapes = (
         importedShapes,
         importedConnectors: normalizedConnectors,
         importedBg,
+        importedWidth,
+        importedHeight,
     }
 }
+
 
 const parseConnectorPort = (val: unknown): ConnectorPort =>
     typeof val === "string" &&

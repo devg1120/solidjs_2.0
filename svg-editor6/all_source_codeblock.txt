@@ -9268,96 +9268,95 @@ export default function SvgEditor() {
   notify(`${ids.length} 件の要素スタイルを一括更新しました`)
  }
 
- const groupSelected = () => {
-  const ids = selectedIds()
-  if (ids.length < 2) return
-  const pIdx = activePageIndex()
-  const rawShapes = snapshot(doc.pages[pIdx].shapes)
-  const targets = rawShapes
-   .filter((s) => ids.includes(s.id) && s.type !== "lane")
-   .map((s) => structuredClone(s))
-  if (targets.length < 2) return
+    const groupSelected = () => {
+        const ids = selectedIds()
+        if (ids.length < 2) return
+        const pIdx = activePageIndex()
+        const rawShapes = snapshot(doc.pages[pIdx].shapes)
+        // structuredClone ではなく cloneShapeWithNewIds を使い、グループ内子要素に新しいIDを付与する
+        const targets = rawShapes
+            .filter((s) => ids.includes(s.id) && s.type !== "lane")
+            .map((s) => cloneShapeWithNewIds(s))
+        if (targets.length < 2) return
 
-  pushHistory()
-  let insertIndex = 0
-  rawShapes.forEach((s, idx) => {
-   if (ids.includes(s.id)) insertIndex = idx
-  })
+        pushHistory()
+        const newGroupId = crypto.randomUUID()
+        const tempGroup: Shape = {
+            id: newGroupId,
+            type: "group",
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+            fill: "none",
+            opacity: 1,
+            borderEnabled: false,
+            borderStyle: DEFAULT_BORDER_STYLE,
+            borderColor: DEFAULT_BORDER_COLOR,
+            borderWidth: DEFAULT_BORDER_WIDTH,
+            children: targets,
+        }
+        const bounds = getShapeBounds(tempGroup)
+        const groupShape: Shape = {
+            ...tempGroup,
+            x: bounds.minX,
+            y: bounds.minY,
+            width: bounds.maxX - bounds.minX,
+            height: bounds.maxY - bounds.minY,
+        }
 
-  const newGroupId = crypto.randomUUID()
-  const tempGroup: Shape = {
-   id: newGroupId,
-   type: "group",
-   x: 0,
-   y: 0,
-   width: 0,
-   height: 0,
-   fill: "none",
-   opacity: 1,
-   borderEnabled: false,
-   borderStyle: DEFAULT_BORDER_STYLE,
-   borderColor: DEFAULT_BORDER_COLOR,
-   borderWidth: DEFAULT_BORDER_WIDTH,
-   children: targets,
-  }
-  const bounds = getShapeBounds(tempGroup)
-  const groupShape: Shape = {
-   ...tempGroup,
-   x: bounds.minX,
-   y: bounds.minY,
-   width: bounds.maxX - bounds.minX,
-   height: bounds.maxY - bounds.minY,
-  }
+        // 削除対象は「元の選択ID（ids）」で判定する
+        const targetIdSet = new Set(ids)
+        setDoc((draft) => {
+            const list = draft.pages[pIdx].shapes
+            const firstIdx = list.findIndex(
+                (s) => targetIdSet.has(s.id) && s.type !== "lane",
+            )
+            if (firstIdx === -1) return
 
-  const targetIds = new Set(targets.map((t) => t.id))
-  const remainingBefore = rawShapes
-   .slice(0, insertIndex + 1)
-   .filter((s) => !targetIds.has(s.id))
-  const remainingAfter = rawShapes
-   .slice(insertIndex + 1)
-   .filter((s) => !targetIds.has(s.id))
-
-  setDoc((draft) => {
-   draft.pages[pIdx].shapes = [
-    ...remainingBefore,
-    groupShape,
-    ...remainingAfter,
-   ]
-  })
-  setSelectedIds([newGroupId])
-  notify(`${targets.length} 個の要素を合成しました`)
- }
-
- const ungroupSelected = () => {
-  const ids = selectedIds()
-  if (ids.length === 0) return
-  const pIdx = activePageIndex()
-  const nextShapes: Shape[] = []
-  const nextSelected: string[] = []
-  let ungroupedCount = 0
-
-  for (const s of snapshot(doc.pages[pIdx].shapes)) {
-   if (ids.includes(s.id) && s.type === "group" && s.children) {
-    for (const child of s.children) {
-     nextShapes.push(structuredClone(child))
-     nextSelected.push(child.id)
+            list.splice(firstIdx, 1, groupShape)
+            for (let i = list.length - 1; i > firstIdx; i--) {
+                if (targetIdSet.has(list[i].id) && list[i].type !== "lane") {
+                    list.splice(i, 1)
+                }
+            }
+        })
+        setSelectedIds([newGroupId])
+        notify(`${targets.length} 個の要素を合成しました`)
     }
-    ungroupedCount++
-   } else {
-    nextShapes.push(s)
-    if (ids.includes(s.id)) nextSelected.push(s.id)
-   }
-  }
 
-  if (ungroupedCount > 0) {
-   pushHistory()
-   setDoc((draft) => {
-    draft.pages[pIdx].shapes = nextShapes
-   })
-   setSelectedIds(nextSelected)
-   notify(`${ungroupedCount} 個の合成グループを解除しました`)
-  }
- }
+    const ungroupSelected = () => {
+        const ids = selectedIds()
+        if (ids.length === 0) return
+        const pIdx = activePageIndex()
+        const idSet = new Set(ids)
+        const hasTargetGroup = doc.pages[pIdx].shapes.some(
+            (s) => idSet.has(s.id) && s.type === "group" && s.children,
+        )
+        if (!hasTargetGroup) return
+
+        pushHistory()
+        const nextSelected: string[] = []
+        let ungroupedCount = 0
+
+        setDoc((draft) => {
+            const list = draft.pages[pIdx].shapes
+            for (let i = list.length - 1; i >= 0; i--) {
+                const s = list[i]
+                if (idSet.has(s.id) && s.type === "group" && s.children) {
+                    const restoredChildren = structuredClone(snapshot(s.children))
+                    nextSelected.unshift(...restoredChildren.map((c) => c.id))
+                    list.splice(i, 1, ...restoredChildren)
+                    ungroupedCount++
+                } else if (idSet.has(s.id)) {
+                    nextSelected.unshift(s.id)
+                }
+            }
+        })
+
+        setSelectedIds(nextSelected)
+        notify(`${ungroupedCount} 個の合成グループを解除しました`)
+    }
 
  const moveOrder = (direction: OrderDirection) => {
   const ids = selectedIds()

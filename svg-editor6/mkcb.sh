@@ -1,7 +1,7 @@
 #!/bin/bash
 shopt -s globstar nullglob
 
-TARGET_DIR="./src"
+TARGET_DIR="./"
 OUTPUT_FILE="./all_source_codeblock.txt"
 
 if [ $# -eq 1 ]; then
@@ -26,7 +26,11 @@ echo "$TARGET_DIR" >> "$OUTPUT_FILE"
 
 #find $TARGET_DIR -name "node_modules" -prune -o  -type f \( -name "*.ts" -o -name "*.tsx" \) -print | sort | sed '1d;s/^\.//;s/\/\([^/]*\)$/|--\1/;s/\/[^/|]*/| /g'  >> "$OUTPUT_FILE"
 
-(cd "$TARGET_DIR" && find . -name "node_modules" -prune -o -type f \( -name "*.ts" -o -name "*.tsx" \) -print) | sort | sed 's/^\.//;s/\/\([^/]*\)$/|--\1/;s/\/[^/|]*/|  /g' >> "$OUTPUT_FILE"
+#(cd "$TARGET_DIR" && find . -name "node_modules" -prune -o -type f \( -name "*.ts" -o -name "*.tsx" \) -print) | sort | sed 's/^\.//;s/\/\([^/]*\)$/|--\1/;s/\/[^/|]*/|  /g' >> "$OUTPUT_FILE"
+
+#(cd "$TARGET_DIR" && find . -name "node_modules" -prune -o -type f \( -name "*.ts" -o -name "*.tsx" -o -name "*.json" \) -print) | sort | sed 's/^\.//;s/\/\([^/]*\)$/|--\1/;s/\/[^/|]*/|  /g' >> "$OUTPUT_FILE"
+
+(cd "$TARGET_DIR" && find . -name "node_modules" -prune -o \( -type d -o -type f \( -name "*.ts" -o -name "*.tsx" -o -name "*.json" \) \) -print) | grep -v '^\.$' | sort | sed 's/^\.//;s/\/\([^/]*\)$/|--\1/;s/\/[^/|]*/|  /g' >> "$OUTPUT_FILE"
 
 echo "" >> "$OUTPUT_FILE"
 echo \`\`\` >> "$OUTPUT_FILE"
@@ -34,10 +38,18 @@ echo \`\`\` >> "$OUTPUT_FILE"
 echo "" >> "$OUTPUT_FILE"
 echo "" >> "$OUTPUT_FILE"
 
-for file in "$TARGET_DIR"/**/*.ts "$TARGET_DIR"/**/*.tsx; do
-    [ -f "$file" ] || continue
+#for file in "$TARGET_DIR"/**/*.ts "$TARGET_DIR"/**/*.tsx "$TARGET_DIR"/**/*.json ; do
+#    [ -f "$file" ] || continue
 
-    EXT="tsx"
+
+find "$TARGET_DIR" \
+  \( -name "node_modules" -o -name "dist" -o -name ".git" \) -prune -o \
+  -type f \( -name "*.ts" -o -name "*.tsx" -o -name "*.json" \) -print0 | while IFS= read -r -d '' file; do
+
+    if [[ "$file" == "./package-lock.json" ]]; then
+      continue
+    fi
+    EXT="json"
     if [[ "$file" == *.tsx ]]; then
       EXT="tsx"
     fi

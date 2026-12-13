@@ -227,9 +227,12 @@ export default function SvgEditor() {
     shapes: structuredClone(INITIAL_SHAPES),
     connectors: structuredClone(INITIAL_CONNECTORS),
     canvasBg: DEFAULT_LIGHT_CANVAS_BG,
-    pageSizeMode: "fixed",
-    canvasWidth: CANVAS_WIDTH,
-    canvasHeight: CANVAS_HEIGHT,
+    //pageSizeMode: "fixed",
+    //canvasWidth: CANVAS_WIDTH,
+    //canvasHeight: CANVAS_HEIGHT,
+    pageSizeMode: "unbounded",
+    canvasWidth: UNBOUNDED_CANVAS_MIN_WIDTH,
+    canvasHeight: UNBOUNDED_CANVAS_MIN_HEIGHT,
    },
   ],
   activePageId: initialPageId,
@@ -255,7 +258,7 @@ export default function SvgEditor() {
  const [clipboardShapes, setClipboardShapes] = createSignal<Shape[]>([])
  const [pasteCount, setPasteCount] = createSignal<number>(0)
 
- const [snapEnabled, setSnapEnabled] = createSignal<boolean>(true)
+ const [snapEnabled, setSnapEnabled] = createSignal<boolean>(false)
  const [gridSize, setGridSize] = createSignal<number>(20)
  const [zoom, setZoom] = createSignal<number>(1)
 

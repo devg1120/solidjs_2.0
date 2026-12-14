@@ -61,7 +61,6 @@ export interface SubToolbarProps {
   onChangeSplitMode: (mode: SplitMode) => void
   syncScroll: boolean
   onToggleSyncScroll: () => void
-  onDuplicateToOtherPane: () => void
 }
 
 export default function SubToolbar(props: SubToolbarProps) {
@@ -474,18 +473,6 @@ export default function SubToolbar(props: SubToolbarProps) {
   </button>
 
 
-  <button
-    type="button"
-    onClick={props.onDuplicateToOtherPane}
-    disabled={props.selectedIdsCount === 0}
-    style={{
-      ...btn(false, props.selectedIdsCount === 0),
-      "flex-shrink": "0",
-    }}
-    title="選択中の図形を反対側のペインのページへ複製"
-  >
-    ⇄ 他ペインへ複製
-  </button>
 </Show>
 
     <div

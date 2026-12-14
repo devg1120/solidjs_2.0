@@ -454,15 +454,25 @@ export default function SubToolbar(props: SubToolbarProps) {
     ⊟ 上下
   </button>
 </div>
+
 <Show when={props.splitMode !== "single"}>
   <button
     type="button"
     onClick={props.onToggleSyncScroll}
     style={{ ...btn(props.syncScroll), "flex-shrink": "0" }}
-    title="2つのペインのスクロール位置を同期"
+    title={
+      props.splitMode === "vertical"
+        ? "左右ペインの垂直（上下）スクロールを同期"
+        : "上下ペインの水平（左右）スクロールを同期"
+    }
   >
-    {props.syncScroll ? "🔒 スクロール同期" : "🔓 スクロール独立"}
+    {props.syncScroll
+      ? props.splitMode === "vertical"
+        ? "🔒 縦スクロール同期"
+        : "🔒 横スクロール同期"
+      : "🔓 スクロール独立"}
   </button>
+
 
   <button
     type="button"

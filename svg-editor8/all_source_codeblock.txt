@@ -5001,15 +5001,25 @@ export default function SubToolbar(props: SubToolbarProps) {
     ⊟ 上下
   </button>
 </div>
+
 <Show when={props.splitMode !== "single"}>
   <button
     type="button"
     onClick={props.onToggleSyncScroll}
     style={{ ...btn(props.syncScroll), "flex-shrink": "0" }}
-    title="2つのペインのスクロール位置を同期"
+    title={
+      props.splitMode === "vertical"
+        ? "左右ペインの垂直（上下）スクロールを同期"
+        : "上下ペインの水平（左右）スクロールを同期"
+    }
   >
-    {props.syncScroll ? "🔒 スクロール同期" : "🔓 スクロール独立"}
+    {props.syncScroll
+      ? props.splitMode === "vertical"
+        ? "🔒 縦スクロール同期"
+        : "🔒 横スクロール同期"
+      : "🔓 スクロール独立"}
   </button>
+
 
   <button
     type="button"
@@ -8654,6 +8664,36 @@ const scrollRefs: Record<"primary" | "secondary", HTMLDivElement | undefined> = 
 let isSyncingScroll = false
 
 const handlePaneScroll = (sourcePane: "primary" | "secondary") => {
+  const mode = splitMode()
+  if (!syncScroll() || mode === "single" || isSyncingScroll) return
+  const srcEl = scrollRefs[sourcePane]
+  const targetPane = sourcePane === "primary" ? "secondary" : "primary"
+  const dstEl = scrollRefs[targetPane]
+  if (!srcEl || !dstEl) return
+
+  isSyncingScroll = true
+
+  if (mode === "vertical") {
+    // 左右分割時：垂直スクロール（Y軸）のみ同期
+    const maxSrcY = Math.max(1, srcEl.scrollHeight - srcEl.clientHeight)
+    const ratioY = srcEl.scrollTop / maxSrcY
+    const maxDstY = Math.max(0, dstEl.scrollHeight - dstEl.clientHeight)
+    dstEl.scrollTop = ratioY * maxDstY
+  } else if (mode === "horizontal") {
+    // 上下分割時：水平スクロール（X軸）のみ同期
+    const maxSrcX = Math.max(1, srcEl.scrollWidth - srcEl.clientWidth)
+    const ratioX = srcEl.scrollLeft / maxSrcX
+    const maxDstX = Math.max(0, dstEl.scrollWidth - dstEl.clientWidth)
+    dstEl.scrollLeft = ratioX * maxDstX
+  }
+
+  requestAnimationFrame(() => {
+    isSyncingScroll = false
+  })
+}
+
+
+const handlePaneScroll_old = (sourcePane: "primary" | "secondary") => {
   if (!syncScroll() || splitMode() === "single" || isSyncingScroll) return
   const srcEl = scrollRefs[sourcePane]
   const targetPane = sourcePane === "primary" ? "secondary" : "primary"

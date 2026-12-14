@@ -294,6 +294,92 @@ let splitContainerRef: HTMLDivElement | undefined
  const [presetType, setPresetType] =
   createSignal<DiagramPresetType>("flowchart")
 
+const [syncScroll, setSyncScroll] = createSignal<boolean>(false)
+
+const scrollRefs: Record<"primary" | "secondary", HTMLDivElement | undefined> = {
+  primary: undefined,
+  secondary: undefined,
+}
+let isSyncingScroll = false
+
+const handlePaneScroll = (sourcePane: "primary" | "secondary") => {
+  if (!syncScroll() || splitMode() === "single" || isSyncingScroll) return
+  const srcEl = scrollRefs[sourcePane]
+  const targetPane = sourcePane === "primary" ? "secondary" : "primary"
+  const dstEl = scrollRefs[targetPane]
+  if (!srcEl || !dstEl) return
+
+  isSyncingScroll = true
+  // スクロール比率（%）で同期させるため、ズーム倍率が異なっていても同じ位置を追従する
+  const maxSrcX = Math.max(1, srcEl.scrollWidth - srcEl.clientWidth)
+  const maxSrcY = Math.max(1, srcEl.scrollHeight - srcEl.clientHeight)
+  const ratioX = srcEl.scrollLeft / maxSrcX
+  const ratioY = srcEl.scrollTop / maxSrcY
+
+  const maxDstX = Math.max(0, dstEl.scrollWidth - dstEl.clientWidth)
+  const maxDstY = Math.max(0, dstEl.scrollHeight - dstEl.clientHeight)
+  dstEl.scrollLeft = ratioX * maxDstX
+  dstEl.scrollTop = ratioY * maxDstY
+
+  requestAnimationFrame(() => {
+    isSyncingScroll = false
+  })
+}
+
+const duplicateSelectedToOtherPane = () => {
+  if (splitMode() === "single") return
+  const ids = selectedIds()
+  if (ids.length === 0) return
+
+  const srcPane = activePane()
+  const dstPane = srcPane === "primary" ? "secondary" : "primary"
+  const srcPageIdx = getPanePageIndex(srcPane)
+  const dstPageIdx = getPanePageIndex(dstPane)
+
+  const selectedSet = new Set(ids)
+  const idMap = new Map<string, string>()
+  const isSamePage = srcPageIdx === dstPageIdx
+  const offset = isSamePage ? 30 : 0
+
+  const clonedShapes = snapshot(doc.pages[srcPageIdx].shapes)
+    .filter((s) => selectedSet.has(s.id))
+    .map((s) => {
+      const cloned = cloneShapeWithNewIds(s)
+      idMap.set(s.id, cloned.id)
+      return isSamePage ? translateShape(cloned, offset, offset) : cloned
+    })
+
+  if (clonedShapes.length === 0) return
+
+  // 選択図形同士を結んでいたコネクタも一緒に複製する
+  const clonedConnectors = snapshot(doc.pages[srcPageIdx].connectors)
+    .filter((c) => selectedSet.has(c.fromId) && selectedSet.has(c.toId))
+    .map((c) => ({
+      ...structuredClone(c),
+      id: crypto.randomUUID(),
+      fromId: idMap.get(c.fromId)!,
+      toId: idMap.get(c.toId)!,
+      waypoint:
+        c.waypoint && isSamePage
+          ? { x: c.waypoint.x + offset, y: c.waypoint.y + offset }
+          : c.waypoint,
+    }))
+
+  pushHistory()
+  setDoc((draft) => {
+    draft.pages[dstPageIdx].shapes.push(...clonedShapes)
+    draft.pages[dstPageIdx].connectors.push(...clonedConnectors)
+  })
+
+  // 複製先ペインにフォーカスを移し、複製された図形を選択状態にする
+  setActivePane(dstPane)
+  setSelectedIds(clonedShapes.map((s) => s.id))
+  setSelectedConnectorId(null)
+
+  const dstPageName = doc.pages[dstPageIdx].name
+  notify(`「${dstPageName}」へ ${clonedShapes.length} 件の要素を複製しました`)
+}
+
 
  const theme = () => getEditorTheme(darkMode())
 
@@ -2174,6 +2260,17 @@ const handleSplitterPointerDown = (e: PointerEvent) => {
     hasSelectedCluster={hasSelectedCluster()}
     onCluster={clusterSelectedShapes}
     onUncluster={unclusterSelected}
+
+syncScroll={syncScroll()}
+onToggleSyncScroll={() => {
+  const next = !syncScroll()
+  setSyncScroll(next)
+  if (next) handlePaneScroll(activePane())
+  notify(next ? "ペイン間のスクロール同期をONにしました" : "スクロール同期を解除しました")
+}}
+onDuplicateToOtherPane={duplicateSelectedToOtherPane}
+
+
    />
 
    <ShapesMenubar
@@ -2300,6 +2397,10 @@ const handleSplitterPointerDown = (e: PointerEvent) => {
         setEditingShapeId(null)
         setDidMutateInDrag(false)
       }}
+onRegisterScrollRef={(el) => {
+  scrollRefs.primary = el
+}}
+onStageScroll={() => handlePaneScroll("primary")}
     />
   </div>
 
@@ -2405,6 +2506,10 @@ const handleSplitterPointerDown = (e: PointerEvent) => {
           setEditingShapeId(null)
           setDidMutateInDrag(false)
         }}
+onRegisterScrollRef={(el) => {
+  scrollRefs.secondary = el
+}}
+onStageScroll={() => handlePaneScroll("secondary")}
       />
     </div>
   </Show>

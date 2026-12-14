@@ -103,6 +103,8 @@ export interface CanvasStageProps {
   paneLabel?: string
   onActivatePane?: () => void
   onClosePane?: () => void
+  onRegisterScrollRef?: (el: HTMLDivElement) => void
+  onStageScroll?: (e: Event) => void
 }
 
 const renderConnectorCap = (
@@ -385,6 +387,8 @@ return (
     )}
    </Show>
    <div
+     ref={props.onRegisterScrollRef}
+  onScroll={(e) => props.onStageScroll?.(e)}
     style={{
      flex: 1,
      overflow: "auto",

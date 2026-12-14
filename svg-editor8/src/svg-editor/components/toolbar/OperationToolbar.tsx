@@ -1,4 +1,4 @@
-import { For } from "solid-js"
+import { For, Show } from "solid-js"
 import type { EditorTheme, OrderDirection, SplitMode } from "../../types"
 
 import {
@@ -56,6 +56,12 @@ export interface SubToolbarProps {
 
   splitMode: SplitMode
   onChangeSplitMode: (mode: SplitMode) => void
+
+ splitMode: SplitMode
+  onChangeSplitMode: (mode: SplitMode) => void
+  syncScroll: boolean
+  onToggleSyncScroll: () => void
+  onDuplicateToOtherPane: () => void
 }
 
 export default function SubToolbar(props: SubToolbarProps) {
@@ -448,6 +454,29 @@ export default function SubToolbar(props: SubToolbarProps) {
     ⊟ 上下
   </button>
 </div>
+<Show when={props.splitMode !== "single"}>
+  <button
+    type="button"
+    onClick={props.onToggleSyncScroll}
+    style={{ ...btn(props.syncScroll), "flex-shrink": "0" }}
+    title="2つのペインのスクロール位置を同期"
+  >
+    {props.syncScroll ? "🔒 スクロール同期" : "🔓 スクロール独立"}
+  </button>
+
+  <button
+    type="button"
+    onClick={props.onDuplicateToOtherPane}
+    disabled={props.selectedIdsCount === 0}
+    style={{
+      ...btn(false, props.selectedIdsCount === 0),
+      "flex-shrink": "0",
+    }}
+    title="選択中の図形を反対側のペインのページへ複製"
+  >
+    ⇄ 他ペインへ複製
+  </button>
+</Show>
 
     <div
      style={{

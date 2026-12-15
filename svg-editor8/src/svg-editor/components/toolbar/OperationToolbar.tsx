@@ -27,8 +27,10 @@ export interface SubToolbarProps {
  pageSizeMode: "fixed" | "unbounded"
  canvasWidth: number
  canvasHeight: number
-
  replaceOnImport: boolean
+ splitMode: SplitMode
+ syncScroll: boolean
+
  onUndo: () => void
  onRedo: () => void
  onCopy: () => void
@@ -50,17 +52,8 @@ export interface SubToolbarProps {
  onSetUnboundedPageSize: () => void
  onToggleOrientation: () => void
  onToggleReplaceOnImport: (checked: boolean) => void
-
- onClusterSelected: () => void
- onUnclusterSelected: () => void
-
-  splitMode: SplitMode
-  onChangeSplitMode: (mode: SplitMode) => void
-
- splitMode: SplitMode
-  onChangeSplitMode: (mode: SplitMode) => void
-  syncScroll: boolean
-  onToggleSyncScroll: () => void
+ onChangeSplitMode: (mode: SplitMode) => void
+ onToggleSyncScroll: () => void
 }
 
 export default function SubToolbar(props: SubToolbarProps) {
@@ -161,6 +154,7 @@ export default function SubToolbar(props: SubToolbarProps) {
     >
      枠解除
     </button>
+
     <span style={{ color: props.theme.borderStrong }}>|</span>
 
     <button
@@ -221,7 +215,6 @@ export default function SubToolbar(props: SubToolbarProps) {
      削除 ({props.removableCount})
     </button>
    </div>
-
    {/* 右側コントロール群 */}
    <div
     style={{
@@ -399,81 +392,79 @@ export default function SubToolbar(props: SubToolbarProps) {
      </button>
     </div>
 
-{/* 分割表示切替ボタン群 */}
-<div
-  style={{
-    display: "inline-flex",
-    "align-items": "center",
-    gap: "2px",
-    "background-color": props.theme.surface,
-    border: `1px solid ${props.theme.border}`,
-    "border-radius": "7px",
-    padding: "2px",
-    "flex-shrink": "0",
-  }}
-  title="キャンバス分割表示"
->
-  <button
-    type="button"
-    onClick={() => props.onChangeSplitMode("single")}
-    style={{
-      ...btn(props.splitMode === "single"),
-      border: "none",
-      padding: "3px 7px",
-      "box-shadow": "none",
-    }}
-    title="単一表示"
-  >
-    ▢ 単一
-  </button>
-  <button
-    type="button"
-    onClick={() => props.onChangeSplitMode("vertical")}
-    style={{
-      ...btn(props.splitMode === "vertical"),
-      border: "none",
-      padding: "3px 7px",
-      "box-shadow": "none",
-    }}
-    title="垂直分割（左右2画面）"
-  >
-    ◫ 左右
-  </button>
-  <button
-    type="button"
-    onClick={() => props.onChangeSplitMode("horizontal")}
-    style={{
-      ...btn(props.splitMode === "horizontal"),
-      border: "none",
-      padding: "3px 7px",
-      "box-shadow": "none",
-    }}
-    title="水平分割（上下2画面）"
-  >
-    ⊟ 上下
-  </button>
-</div>
+    {/* 分割表示切替ボタン群 */}
+    <div
+     style={{
+      display: "inline-flex",
+      "align-items": "center",
+      gap: "2px",
+      "background-color": props.theme.surface,
+      border: `1px solid ${props.theme.border}`,
+      "border-radius": "7px",
+      padding: "2px",
+      "flex-shrink": "0",
+     }}
+     title="キャンバス分割表示"
+    >
+     <button
+      type="button"
+      onClick={() => props.onChangeSplitMode("single")}
+      style={{
+       ...btn(props.splitMode === "single"),
+       border: "none",
+       padding: "3px 7px",
+       "box-shadow": "none",
+      }}
+      title="単一表示"
+     >
+      ▢ 単一
+     </button>
+     <button
+      type="button"
+      onClick={() => props.onChangeSplitMode("vertical")}
+      style={{
+       ...btn(props.splitMode === "vertical"),
+       border: "none",
+       padding: "3px 7px",
+       "box-shadow": "none",
+      }}
+      title="垂直分割（左右2画面）"
+     >
+      ◫ 左右
+     </button>
+     <button
+      type="button"
+      onClick={() => props.onChangeSplitMode("horizontal")}
+      style={{
+       ...btn(props.splitMode === "horizontal"),
+       border: "none",
+       padding: "3px 7px",
+       "box-shadow": "none",
+      }}
+      title="水平分割（上下2画面）"
+     >
+      ⊟ 上下
+     </button>
+    </div>
 
-<Show when={props.splitMode !== "single"}>
-  <button
-    type="button"
-    onClick={props.onToggleSyncScroll}
-    style={{ ...btn(props.syncScroll), "flex-shrink": "0" }}
-    title={
-      props.splitMode === "vertical"
+    <Show when={props.splitMode !== "single"}>
+     <button
+      type="button"
+      onClick={props.onToggleSyncScroll}
+      style={{ ...btn(props.syncScroll), "flex-shrink": "0" }}
+      title={
+       props.splitMode === "vertical"
         ? "左右ペインの垂直（上下）スクロールを同期"
         : "上下ペインの水平（左右）スクロールを同期"
-    }
-  >
-    {props.syncScroll
-      ? props.splitMode === "vertical"
-        ? "🔒 縦スクロール同期"
-        : "🔒 横スクロール同期"
-      : "🔓 スクロール独立"}
-  </button>
-
-
-</Show>
+      }
+     >
+      {props.syncScroll
+       ? props.splitMode === "vertical"
+         ? "🔒 縦スクロール同期"
+         : "🔒 横スクロール同期"
+       : "🔓 スクロール独立"}
+     </button>
+    </Show>
 
     <div
      style={{

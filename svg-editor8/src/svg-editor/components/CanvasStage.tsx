@@ -26,12 +26,13 @@ import {
  computeConnectorGeometry,
  fmtNum,
  getBorderDashArray,
+ getConnectorDashArray,
  getDiamondPoints,
  getDoubleLineMetrics,
  getEffectiveLabelFontSize,
  getHiddenShapeIdsByCollapsedLanes,
  getShapeBounds,
- getConnectorDashArray,
+ sanitizeIdToken,
 } from "../geometry"
 import {
  collectShapesWithEffects,
@@ -98,13 +99,13 @@ export interface CanvasStageProps {
  onConnectorInlineEditInput?: (conn: Connector, value: string) => void
  onConnectorInlineEditFinish?: () => void
 
-  isSplit?: boolean
-  isActivePane?: boolean
-  paneLabel?: string
-  onActivatePane?: () => void
-  onClosePane?: () => void
-  onRegisterScrollRef?: (el: HTMLDivElement) => void
-  onStageScroll?: (e: Event) => void
+ isSplit?: boolean
+ isActivePane?: boolean
+ paneLabel?: string
+ onActivatePane?: () => void
+ onClosePane?: () => void
+ onRegisterScrollRef?: (el: HTMLDivElement) => void
+ onStageScroll?: (e: Event) => void
 }
 
 const renderConnectorCap = (
@@ -177,9 +178,15 @@ const renderConnectorCap = (
   </g>
  )
 }
-
 export default function CanvasStage(props: CanvasStageProps) {
  const hiddenShapeIds = () => getHiddenShapeIdsByCollapsedLanes(props.shapes)
+
+ // SVGのurl(#...)で確実に解決できるよう英数字のみの安全なIDを生成
+ const gridPatternId = () => {
+  const paneKey = props.paneLabel === "ペイン 2" ? "secondary" : "primary"
+  const pageToken = sanitizeIdToken(props.activePageId || "default")
+  return `editor-grid-${paneKey}-${pageToken}`
+ }
 
  const renderNodeLabelOverlay = (shape: Shape) => {
   if (
@@ -238,77 +245,73 @@ export default function CanvasStage(props: CanvasStageProps) {
   </For>
  )
 
-return (
+ return (
   <div
-    ref={(el) => {
-      el.addEventListener(
-        "pointerdown",
-        () => props.onActivatePane?.(),
-        { capture: true },
-      )
-    }}
-    style={{
-      flex: 1,
-      display: "flex",
-      "flex-direction": "column",
-      "background-color": props.theme.workspaceBg,
-      "background-image": `radial-gradient(${props.theme.workspaceDot} 1px, transparent 1px)`,
-      "background-size": "16px 16px",
-      overflow: "hidden",
-      position: "relative",
-      outline:
-        props.isSplit && props.isActivePane
-          ? `2px solid ${props.theme.activeBorder}`
-          : "none",
-      "outline-offset": "-2px",
-    }}
+   ref={(el) => {
+    el.addEventListener("pointerdown", () => props.onActivatePane?.(), {
+     capture: true,
+    })
+   }}
+   style={{
+    flex: 1,
+    display: "flex",
+    "flex-direction": "column",
+    "background-color": props.theme.workspaceBg,
+    "background-image": `radial-gradient(${props.theme.workspaceDot} 1px, transparent 1px)`,
+    "background-size": "16px 16px",
+    overflow: "hidden",
+    position: "relative",
+    outline:
+     props.isSplit && props.isActivePane
+      ? `2px solid ${props.theme.activeBorder}`
+      : "none",
+    "outline-offset": "-2px",
+   }}
   >
-
-    {/* 分割時のみ表示するペインヘッダー */}
-    <Show when={props.isSplit}>
-      <div
-        style={{
-          display: "flex",
-          "align-items": "center",
-          "justify-content": "space-between",
-          padding: "3px 10px",
-          "background-color": props.isActivePane
-            ? props.theme.activeBg
-            : props.theme.surfaceAlt,
-          "border-bottom": `1px solid ${props.theme.border}`,
-          "font-size": "11px",
-          "font-weight": "700",
-          color: props.isActivePane
-            ? props.theme.activeText
-            : props.theme.textMuted,
-        }}
+   {/* 分割時のみ表示するペインヘッダー */}
+   <Show when={props.isSplit}>
+    <div
+     style={{
+      display: "flex",
+      "align-items": "center",
+      "justify-content": "space-between",
+      padding: "3px 10px",
+      "background-color": props.isActivePane
+       ? props.theme.activeBg
+       : props.theme.surfaceAlt,
+      "border-bottom": `1px solid ${props.theme.border}`,
+      "font-size": "11px",
+      "font-weight": "700",
+      color: props.isActivePane
+       ? props.theme.activeText
+       : props.theme.textMuted,
+     }}
+    >
+     <span>
+      {props.paneLabel} {props.isActivePane ? "（操作中）" : ""}
+     </span>
+     <Show when={props.onClosePane}>
+      <button
+       type="button"
+       onClick={(e) => {
+        e.stopPropagation()
+        props.onClosePane?.()
+       }}
+       style={{
+        border: "none",
+        background: "none",
+        cursor: "pointer",
+        color: props.theme.textMuted,
+        "font-size": "12px",
+        padding: "0 4px",
+       }}
+       title="このペインを閉じる"
       >
-        <span>
-          {props.paneLabel} {props.isActivePane ? "（操作中）" : ""}
-        </span>
-        <Show when={props.onClosePane}>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation()
-              props.onClosePane?.()
-            }}
-            style={{
-              border: "none",
-              background: "none",
-              cursor: "pointer",
-              color: props.theme.textMuted,
-              "font-size": "12px",
-              padding: "0 4px",
-            }}
-            title="このペインを閉じる"
-          >
-            ✕
-          </button>
-        </Show>
-      </div>
-    </Show>
-
+       ✕
+      </button>
+     </Show>
+    </div>
+   </Show>
 
    <Show when={props.statusMessage}>
     <div
@@ -386,9 +389,10 @@ return (
      </div>
     )}
    </Show>
+
    <div
-     ref={props.onRegisterScrollRef}
-  onScroll={(e) => props.onStageScroll?.(e)}
+    ref={props.onRegisterScrollRef}
+    onScroll={(e) => props.onStageScroll?.(e)}
     style={{
      flex: 1,
      overflow: "auto",
@@ -431,7 +435,7 @@ return (
       <defs>
        <Show when={props.snapEnabled}>
         <pattern
-id={`editor-grid-pattern-${props.paneLabel || "main"}`}
+         id={gridPatternId()}
          width={props.gridSize}
          height={props.gridSize}
          patternUnits="userSpaceOnUse"
@@ -490,16 +494,16 @@ id={`editor-grid-pattern-${props.paneLabel || "main"}`}
         }}
        </For>
       </defs>
-<Show when={props.snapEnabled}>
-  <rect
-    x={0}
-    y={0}
-    width={props.canvasWidth}
-    height={props.canvasHeight}
-    fill={`url(#editor-grid-pattern-${props.paneLabel || "main"})`}
-    style={{ "pointer-events": "none" }}
-  />
-</Show>
+      <Show when={props.snapEnabled}>
+       <rect
+        x={0}
+        y={0}
+        width={props.canvasWidth}
+        height={props.canvasHeight}
+        fill={`url(#${gridPatternId()})`}
+        style={{ "pointer-events": "none" }}
+       />
+      </Show>
 
       {/* 1. 終端位置が「中心」のコネクタ（要素の背面） */}
       <For each={props.connectors.filter((c) => c.anchorMode === "center")}>
@@ -560,6 +564,7 @@ id={`editor-grid-pattern-${props.paneLabel || "main"}`}
         )
        }}
       </For>
+
       {/* 2. 図形要素（折りたたみレーン内の要素は非表示） */}
       <For each={props.shapes.filter((s) => !hiddenShapeIds().has(s.id))}>
        {(shape) => {
@@ -689,7 +694,6 @@ id={`editor-grid-pattern-${props.paneLabel || "main"}`}
             )
            })()}
           </Match>
-
           <Match when={shape.type === "cluster"}>
            {(() => {
             const rx = () => Math.max(0, shape.cornerRadius ?? 12)
@@ -916,6 +920,7 @@ id={`editor-grid-pattern-${props.paneLabel || "main"}`}
             </Show>
            </g>
           </Match>
+
           <Match when={shape.type === "diamond"}>
            <g opacity={shapeOpacity()}>
             <polygon
@@ -968,6 +973,7 @@ id={`editor-grid-pattern-${props.paneLabel || "main"}`}
             </Show>
            </g>
           </Match>
+
           <Match when={shape.type === "line"}>
            <g opacity={shapeOpacity()}>
             <line
@@ -1024,6 +1030,7 @@ id={`editor-grid-pattern-${props.paneLabel || "main"}`}
             </Show>
            </g>
           </Match>
+
           <Match when={shape.type === "text"}>
            <text
             x={shape.x}
@@ -1061,7 +1068,6 @@ id={`editor-grid-pattern-${props.paneLabel || "main"}`}
             {shape.text}
            </text>
           </Match>
-
           <Match when={shape.type === "group"}>
            <g
             opacity={shapeOpacity()}
@@ -1306,6 +1312,7 @@ id={`editor-grid-pattern-${props.paneLabel || "main"}`}
         )
        }}
       </For>
+
       {/* 3. 終端位置が「辺」のコネクタ（前面 + ウェイポイントハンドル + ラベルバッジ） */}
       <For each={props.connectors.filter((c) => c.anchorMode === "edge")}>
        {(conn) => {
@@ -1432,6 +1439,7 @@ id={`editor-grid-pattern-${props.paneLabel || "main"}`}
         )
        }}
       </For>
+
       <Show when={props.marquee}>
        {(box) => {
         const x = () => Math.min(box().startX, box().currentX)

@@ -4608,7 +4608,6 @@ export interface SubToolbarProps {
   onChangeSplitMode: (mode: SplitMode) => void
   syncScroll: boolean
   onToggleSyncScroll: () => void
-  onDuplicateToOtherPane: () => void
 }
 
 export default function SubToolbar(props: SubToolbarProps) {
@@ -5021,18 +5020,6 @@ export default function SubToolbar(props: SubToolbarProps) {
   </button>
 
 
-  <button
-    type="button"
-    onClick={props.onDuplicateToOtherPane}
-    disabled={props.selectedIdsCount === 0}
-    style={{
-      ...btn(false, props.selectedIdsCount === 0),
-      "flex-shrink": "0",
-    }}
-    title="選択中の図形を反対側のペインのページへ複製"
-  >
-    ⇄ 他ペインへ複製
-  </button>
 </Show>
 
     <div
@@ -8716,7 +8703,7 @@ const handlePaneScroll_old = (sourcePane: "primary" | "secondary") => {
     isSyncingScroll = false
   })
 }
-
+/*
 const duplicateSelectedToOtherPane = () => {
   if (splitMode() === "single") return
   const ids = selectedIds()
@@ -8770,7 +8757,7 @@ const duplicateSelectedToOtherPane = () => {
   const dstPageName = doc.pages[dstPageIdx].name
   notify(`「${dstPageName}」へ ${clonedShapes.length} 件の要素を複製しました`)
 }
-
+*/
 
  const theme = () => getEditorTheme(darkMode())
 
@@ -9105,6 +9092,54 @@ const toSvgCoords = (clientX: number, clientY: number) => {
   }
 }
 
+// 現在アクティブなペインの「画面に見えている範囲（SVG座標系）」を取得
+const getViewportCenterInSvg = () => {
+  const pane = activePane()
+  const scrollEl = scrollRefs[pane]
+  const page = activePage()
+  const z = currentZoom()
+
+  if (!scrollEl) {
+    return { x: 200, y: 150 }
+  }
+
+  const padding = page.pageSizeMode === "unbounded" ? 0 : 28
+  // スクロール位置から表示領域の左上・中心をSVG座標系へ変換
+  const visibleLeft = Math.max(0, (scrollEl.scrollLeft - padding) / z)
+  const visibleTop = Math.max(0, (scrollEl.scrollTop - padding) / z)
+  const visibleWidth = scrollEl.clientWidth / z
+  const visibleHeight = scrollEl.clientHeight / z
+
+  return {
+    x: visibleLeft + visibleWidth / 2,
+    y: visibleTop + visibleHeight / 2,
+  }
+}
+
+// アクティブペインの現在見えている領域（ビューポート）の範囲と中心をSVG座標で取得
+const getActiveViewportSvgInfo = () => {
+  const pane = activePane()
+  const scrollEl = scrollRefs[pane]
+  const z = pane === "primary" ? zoom() : secondaryZoom()
+  if (!scrollEl) {
+    return { minX: 0, minY: 0, maxX: 680, maxY: 460, centerX: 340, centerY: 230 }
+  }
+  // 固定サイズモードのパディング(28px)を考慮
+  const pad = activePage().pageSizeMode === "unbounded" ? 0 : 28
+  const minX = Math.max(0, (scrollEl.scrollLeft - pad) / z)
+  const minY = Math.max(0, (scrollEl.scrollTop - pad) / z)
+  const maxX = minX + scrollEl.clientWidth / z
+  const maxY = minY + scrollEl.clientHeight / z
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    centerX: (minX + maxX) / 2,
+    centerY: (minY + maxY) / 2,
+  }
+}
+
 const handleSplitterPointerDown = (e: PointerEvent) => {
   e.preventDefault()
   const target = e.currentTarget as HTMLElement
@@ -9342,6 +9377,72 @@ const handleSplitterPointerDown = (e: PointerEvent) => {
   const source = clipboardShapes()
   if (source.length === 0) return
   pushHistory()
+
+  const nextCount = pasteCount() + 1
+  setPasteCount(nextCount)
+  const step = snapEnabled() ? gridSize() : PASTE_STEP
+
+  // コピー元全体のバウンディングボックスと中心を計算
+  const boundsList = source.map(getShapeBounds)
+  const srcMinX = Math.min(...boundsList.map((b) => b.minX))
+  const srcMinY = Math.min(...boundsList.map((b) => b.minY))
+  const srcMaxX = Math.max(...boundsList.map((b) => b.maxX))
+  const srcMaxY = Math.max(...boundsList.map((b) => b.maxY))
+  const srcCenterX = (srcMinX + srcMaxX) / 2
+  const srcCenterY = (srcMinY + srcMaxY) / 2
+
+  const vp = getActiveViewportSvgInfo()
+  const isSourceVisibleInViewport =
+    srcMaxX >= vp.minX &&
+    srcMinX <= vp.maxX &&
+    srcMaxY >= vp.minY &&
+    srcMinY <= vp.maxY
+
+  let dx = 0
+  let dy = 0
+
+  if (isSourceVisibleInViewport) {
+    // 元の図形が画面内に見えている場合：従来通り少し右下へずらす
+    dx = step * nextCount
+    dy = step * nextCount
+  } else {
+    // 画面外や別ページへ貼る場合：現在のビューポート中央へ配置（連続ペースト時は少しずらす）
+    const cascade = step * (nextCount - 1)
+    dx = snapVal(vp.centerX - srcCenterX) + cascade
+    dy = snapVal(vp.centerY - srcCenterY) + cascade
+  }
+
+  const pasted = source.map((s) =>
+    translateShape(cloneShapeWithNewIds(s), dx, dy),
+  )
+
+  const pIdx = activePageIndex()
+  setDoc((draft) => {
+    draft.pages[pIdx].shapes.push(...pasted)
+    // フリーサイズモードならキャンバス領域も自動拡張
+    if (draft.pages[pIdx].pageSizeMode === "unbounded") {
+      const maxEdgeX = Math.max(...pasted.map((s) => getShapeBounds(s).maxX))
+      const maxEdgeY = Math.max(...pasted.map((s) => getShapeBounds(s).maxY))
+      draft.pages[pIdx].canvasWidth = Math.max(
+        draft.pages[pIdx].canvasWidth,
+        Math.ceil(maxEdgeX + 200),
+      )
+      draft.pages[pIdx].canvasHeight = Math.max(
+        draft.pages[pIdx].canvasHeight,
+        Math.ceil(maxEdgeY + 200),
+      )
+    }
+  })
+
+  setSelectedIds(pasted.map((s) => s.id))
+  setSelectedConnectorId(null)
+  notify(`${pasted.length} 件の要素をペーストしました`)
+}
+
+ const pasteShapes__ = () => {
+  const source = clipboardShapes()
+  if (source.length === 0) return
+  pushHistory()
   const nextCount = pasteCount() + 1
   setPasteCount(nextCount)
   const step = snapEnabled() ? gridSize() : PASTE_STEP
@@ -9423,9 +9524,21 @@ const handleSplitterPointerDown = (e: PointerEvent) => {
  onCleanup(() => window.removeEventListener("keydown", handleKeyDown))
 
  const addShape = (type: Exclude<ShapeType, "group">, customLabel?: string) => {
+ /*
   pushHistory()
   const baseX = snapVal(120 + Math.round(Math.random() * 80))
   const baseY = snapVal(100 + Math.round(Math.random() * 80))
+  const id = crypto.randomUUID()
+  const pIdx = activePageIndex()
+  */
+
+  pushHistory()
+  const center = getViewportCenterInSvg()
+  // 表示領域の中央付近に配置（連続追加時に重なりすぎないよう少しずらす）
+  const jitterX = Math.round((Math.random() - 0.5) * 60)
+  const jitterY = Math.round((Math.random() - 0.5) * 60)
+  const baseX = snapVal(Math.max(20, Math.round(center.x - 70 + jitterX)))
+  const baseY = snapVal(Math.max(20, Math.round(center.y - 45 + jitterY)))
   const id = crypto.randomUUID()
   const pIdx = activePageIndex()
 
@@ -10659,7 +10772,6 @@ onToggleSyncScroll={() => {
   if (next) handlePaneScroll(activePane())
   notify(next ? "ペイン間のスクロール同期をONにしました" : "スクロール同期を解除しました")
 }}
-onDuplicateToOtherPane={duplicateSelectedToOtherPane}
 
 
    />

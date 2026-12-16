@@ -1,0 +1,205 @@
+import { renderMermaidSVG, renderMermaidASCII, THEMES } from './index';
+import { diagramColorsToAsciiTheme } from './ascii/index';
+import { samples, type Sample } from '../samples-data';
+import { xychartSamples } from '../xychart-samples-data';
+
+const searchInput = document.getElementById('search-input') as HTMLInputElement;
+const datasetSelect = document.getElementById('dataset-select') as HTMLSelectElement;
+const categorySelect = document.getElementById('category-select') as HTMLSelectElement;
+const themeSelect = document.getElementById('theme-select') as HTMLSelectElement;
+const randomThemeBtn = document.getElementById('random-theme-btn') as HTMLButtonElement;
+const statsBar = document.getElementById('stats-bar') as HTMLDivElement;
+const container = document.getElementById('samples-container') as HTMLDivElement;
+
+// テーマ選択肢のセットアップ
+const themeKeys = Object.keys(THEMES);
+const defaultOption = document.createElement('option');
+defaultOption.value = '';
+defaultOption.textContent = 'Default (Per-sample / Light)';
+themeSelect.appendChild(defaultOption);
+
+themeKeys.forEach((key) => {
+  const opt = document.createElement('option');
+  opt.value = key;
+  opt.textContent = key;
+  themeSelect.appendChild(opt);
+});
+
+//let currentThemeKey = localStorage.getItem('bm-theme') || '';
+//if (currentThemeKey && !THEMES[currentThemeKey]) currentThemeKey = '';
+//themeSelect.value = currentThemeKey;
+
+let currentThemeKey = localStorage.getItem('bm-theme') || 'nord';
+if (currentThemeKey && !THEMES[currentThemeKey]) currentThemeKey = 'nord';
+themeSelect.value = currentThemeKey;
+
+// 現在のデータセットを取得
+function getCurrentDataset(): Sample[] {
+  if (datasetSelect.value === 'xychart') {
+    return xychartSamples.map((s) => ({
+      ...s,
+      options: { interactive: true },
+    }));
+  }
+  return samples;
+}
+
+// カテゴリドロップダウンの更新
+function updateCategoryOptions() {
+  const data = getCurrentDataset();
+  const categories = Array.from(new Set(data.map((s) => s.category ?? 'Other')));
+  categorySelect.innerHTML = '<option value="ALL">All Categories (' + data.length + ')</option>';
+  categories.forEach((cat) => {
+    const count = data.filter((s) => (s.category ?? 'Other') === cat).length;
+    const opt = document.createElement('option');
+    opt.value = cat;
+    opt.textContent = `${cat} (${count})`;
+    categorySelect.appendChild(opt);
+  });
+}
+
+// 画面全体のテーマ変数を適用
+function applyPageTheme() {
+  const theme = currentThemeKey ? THEMES[currentThemeKey] : null;
+  document.body.style.setProperty('--t-bg', theme ? theme.bg : '#ffffff');
+  document.body.style.setProperty('--t-fg', theme ? theme.fg : '#27272a');
+  document.body.style.setProperty('--t-accent', theme?.accent || '#3b82f6');
+}
+function renderSamples() {
+  applyPageTheme();
+  const data = getCurrentDataset();
+  const selectedCategory = categorySelect.value;
+  const query = searchInput.value.trim().toLowerCase();
+  const globalTheme = currentThemeKey ? THEMES[currentThemeKey] : null;
+
+  // カテゴリとキーワードで絞り込み
+  const filtered = data.filter((s) => {
+    const matchCat = selectedCategory === 'ALL' || (s.category ?? 'Other') === selectedCategory;
+    const matchQuery =
+      !query ||
+      s.title.toLowerCase().includes(query) ||
+      s.description.toLowerCase().includes(query) ||
+      s.source.toLowerCase().includes(query);
+    return matchCat && matchQuery;
+  });
+
+  container.innerHTML = '';
+  const startTime = performance.now();
+
+  filtered.forEach((sample) => {
+    const card = document.createElement('article');
+    card.className = 'sample-card';
+
+    // ヘッダー（タイトル・説明・カテゴリバッジ）
+    const header = document.createElement('div');
+    header.className = 'sample-header';
+    header.innerHTML = `
+      <div>
+        <h2>${escapeHtml(sample.title)}</h2>
+        <p class="sample-desc">${escapeHtml(sample.description)}</p>
+      </div>
+      <span class="badge">${escapeHtml(sample.category ?? 'Other')}</span>
+    `;
+
+    // 3カラムグリッド（ソース / SVG / ASCII）
+    const grid = document.createElement('div');
+    grid.className = 'sample-grid';
+
+    // 1. ソースコードパネル ＋ エディタで開くボタン
+    const sourcePanel = document.createElement('div');
+    sourcePanel.className = 'panel source-panel';
+    const pre = document.createElement('pre');
+    pre.textContent = sample.source;
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'edit-link';
+    editBtn.textContent = 'Open in Editor ↗';
+    editBtn.addEventListener('click', () => {
+      // Base64（UTF-8対応）でURLハッシュに渡してエディタを開く
+      const encoded = btoa(encodeURIComponent(sample.source));
+      window.location.href = `/editor.html#${encoded}`;
+    });
+
+    sourcePanel.appendChild(pre);
+    sourcePanel.appendChild(editBtn);
+
+    // 2. SVG プレビューパネル
+    const svgPanel = document.createElement('div');
+    svgPanel.className = 'panel svg-panel';
+    const renderOpts = globalTheme
+      ? { ...sample.options, ...globalTheme }
+      : { ...sample.options };
+    if (renderOpts.bg) {
+      svgPanel.style.background = renderOpts.bg;
+    }
+
+    try {
+      svgPanel.innerHTML = renderMermaidSVG(sample.source, renderOpts);
+    } catch (err) {
+      svgPanel.innerHTML = `<pre style="color:#ef4444;font-size:0.8rem;">SVG Error: ${escapeHtml(String(err))}</pre>`;
+    }
+
+    // 3. ASCII プレビューパネル
+    const asciiPanel = document.createElement('div');
+    asciiPanel.className = 'panel ascii-panel';
+    const asciiPre = document.createElement('pre');
+    try {
+      const asciiOpts = globalTheme
+        ? { theme: diagramColorsToAsciiTheme(globalTheme), colorMode: 'html' as const }
+        : { colorMode: 'html' as const };
+      asciiPre.innerHTML = renderMermaidASCII(sample.source, asciiOpts);
+    } catch {
+      asciiPre.textContent = '(ASCII not supported for this diagram)';
+    }
+    asciiPanel.appendChild(asciiPre);
+
+    grid.appendChild(sourcePanel);
+    grid.appendChild(svgPanel);
+    grid.appendChild(asciiPanel);
+
+    card.appendChild(header);
+    card.appendChild(grid);
+    container.appendChild(card);
+  });
+
+  const elapsed = (performance.now() - startTime).toFixed(0);
+  statsBar.textContent = `Showing ${filtered.length} of ${data.length} samples — Rendered SVG + ASCII in ${elapsed} ms`;
+}
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// イベントリスナー登録
+datasetSelect.addEventListener('change', () => {
+  updateCategoryOptions();
+  renderSamples();
+});
+
+categorySelect.addEventListener('change', renderSamples);
+searchInput.addEventListener('input', renderSamples);
+
+themeSelect.addEventListener('change', () => {
+  currentThemeKey = themeSelect.value;
+  if (currentThemeKey) localStorage.setItem('bm-theme', currentThemeKey);
+  else localStorage.removeItem('bm-theme');
+  renderSamples();
+});
+
+randomThemeBtn.addEventListener('click', () => {
+  const candidates = ['', ...themeKeys].filter((k) => k !== currentThemeKey);
+  currentThemeKey = candidates[Math.floor(Math.random() * candidates.length)] || '';
+  themeSelect.value = currentThemeKey;
+  if (currentThemeKey) localStorage.setItem('bm-theme', currentThemeKey);
+  else localStorage.removeItem('bm-theme');
+  renderSamples();
+});
+
+// 初回起動処理
+updateCategoryOptions();
+renderSamples();

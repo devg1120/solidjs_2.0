@@ -1,6 +1,9 @@
 import { renderMermaidSVG, renderMermaidASCII, THEMES } from '../src/index';
 import { diagramColorsToAsciiTheme } from '../src/ascii/index';
 import { samples } from '../samples-data';
+import { test1 } from '../test1-data';
+import { test2 } from '../test2-data';
+import { test3 } from '../test3-data';
 import { xychartSamples } from '../xychart-samples-data';
 
 const codeInput = document.getElementById('code-input') as HTMLTextAreaElement;
@@ -15,12 +18,45 @@ const zoomInBtn = document.getElementById('zoom-in-btn') as HTMLButtonElement;
 const zoomOutBtn = document.getElementById('zoom-out-btn') as HTMLButtonElement;
 const zoomResetBtn = document.getElementById('zoom-reset-btn') as HTMLButtonElement;
 const zoomLabel = document.getElementById('zoom-label') as HTMLSpanElement;
+/*
+const queryString = window.location.search; // URLのクエリ文字列を取得
+console.log(queryString); // 取得
+
+const urlParams = new URLSearchParams(window.location.search); // URLSearchParamsオブジェクトを作成し、クエリ文字列を解析
+for (const [key, value] of urlParams) { // URLSearchParamsオブジェクトをループで反復処理
+  console.log(`${key}: ${value}`); // 各パラメータのキーと値をコンソールに出力
+}
+*/
+
+const url = new URL(window.location.href);
+
+// ?sel=... の取得
+const dataset = url.searchParams.get('dataset');
+console.log("dataset:", dataset)
 
 // プリセット一覧の構築（samples-data + xychart-samples-data の代表例）
+/*
 const allPresets = [
   ...samples,
   ...xychartSamples.slice(0, 15),
 ];
+*/
+
+let allPresets = []
+
+if (dataset == "test1") {
+  allPresets = [ ...test1 ]
+} else if (dataset == "test2") {
+  allPresets = [ ...test2 ]
+} else if (dataset == "test3") {
+  allPresets = [ ...test3 ]
+} else if (dataset == "test4") {
+  allPresets = [ ...test4 ]
+} else if (dataset == "main") {
+  allPresets = [ ...samples ]
+} else if (dataset == "xychart") {
+  allPresets = [ ...xychartSamples ]
+}
 
 allPresets.forEach((item, idx) => {
   const opt = document.createElement('option');

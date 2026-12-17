@@ -1,6 +1,9 @@
 import { renderMermaidSVG, renderMermaidASCII, THEMES } from './index';
 import { diagramColorsToAsciiTheme } from './ascii/index';
 import { samples, type Sample } from '../samples-data';
+import { test1 } from '../test1-data';
+import { test2 } from '../test2-data';
+import { test3 } from '../test3-data';
 import { xychartSamples } from '../xychart-samples-data';
 
 const searchInput = document.getElementById('search-input') as HTMLInputElement;
@@ -41,6 +44,7 @@ themeSelect.value = currentThemeKey;
 applyPageTheme(); 
 
 // 現在のデータセットを取得
+/*
 function getCurrentDataset(): Sample[] {
   if (datasetSelect.value === 'xychart') {
     return xychartSamples.map((s) => ({
@@ -50,7 +54,35 @@ function getCurrentDataset(): Sample[] {
   }
   return samples;
 }
+*/
 
+function getCurrentDataset(): Sample[] {
+  if (datasetSelect.value === 'xychart') {
+    return xychartSamples.map((s) => ({
+      ...s,
+      options: { interactive: true },
+    }));
+  }
+  if (datasetSelect.value === 'test1') {
+    return test1.map((s) => ({
+      ...s,
+      options: { interactive: true },
+    }));
+  }
+  if (datasetSelect.value === 'test2') {
+    return test2.map((s) => ({
+      ...s,
+      options: { interactive: true },
+    }));
+  }
+  if (datasetSelect.value === 'test3') {
+    return test3.map((s) => ({
+      ...s,
+      options: { interactive: true },
+    }));
+  }
+  return samples;
+}
 // カテゴリドロップダウンの更新
 function updateCategoryOptions() {
   const data = getCurrentDataset();
@@ -125,7 +157,12 @@ function renderSamples() {
     editBtn.addEventListener('click', () => {
       // Base64（UTF-8対応）でURLハッシュに渡してエディタを開く
       const encoded = btoa(encodeURIComponent(sample.source));
-      window.location.href = `/editor.html#${encoded}`;
+      const params = new URLSearchParams({
+         dataset: datasetSelect.value,
+      });
+
+      //window.location.href = `/editor.html#${encoded}`;
+      window.location.href = `/editor.html?${params.toString()}#${encoded}`;
     });
 
     sourcePanel.appendChild(pre);

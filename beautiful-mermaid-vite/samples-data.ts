@@ -21,13 +21,8 @@ export interface Sample {
 
 
 /*
-graph TD
-    A[開始] --> B[処理];
-    B --> C{判断};
-    C -- はい --> D[処理1];
-    C -- いいえ --> E[処理2];
-    D --> F[終了];
-    E --> F;
+    [Mermaid] flowchart 書き方メモ
+    https://zenn.dev/fm_radio/articles/5ee416119bfa69
 */
 
 export const samples: Sample[] = [
@@ -44,6 +39,70 @@ graph TD
     C -- いいえ --> E[処理2];
     D --> F[終了];
     E --> F;
+`,
+    options: { transparent: true },
+  },
+
+  {
+    title: 'Mermaid flowchart LR',
+    category: 'Basic',
+    description: 'Mermaid basic.',
+    source: `
+flowchart LR
+    %% 接続先を複数指定
+    A --- B & C
+
+    %% 接続元を複数指定
+    C & D --- E
+
+    %% 連続で接続を指定
+    E --- F --- G
+
+`,
+    options: { transparent: true },
+  },
+
+  {
+    title: 'Mermaid flowchart TD',
+    category: 'Basic',
+    description: 'Mermaid basic.',
+    source: `
+    %%{init: {'theme':'dark'}}%%
+flowchart TD
+    %% 接続先を複数指定
+    A --- B & C
+
+    %% 接続元を複数指定
+    C & D --- E
+
+    %% 連続で接続を指定
+    E --- F --- G
+
+`,
+    options: { transparent: true },
+  },
+
+  {
+    title: 'Mermaid flowchart TB',
+    category: 'Basic',
+    description: 'Mermaid basic.',
+    source: `
+flowchart TB
+
+    subgraph 1st
+        A --> B & C & 3rd
+
+        subgraph 2nd
+            direction LR
+            C --> D
+        end
+
+        subgraph 3rd
+            direction LR
+            E --> F
+        end
+    end
+
 `,
     options: { transparent: true },
   },

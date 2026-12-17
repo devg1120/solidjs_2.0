@@ -36,13 +36,81 @@ export const samples: Sample[] = [
     title: 'Mermaid graph TD',
     category: 'Basic',
     description: 'Mermaid basic.',
-    source: `graph TD
+    source: `
+graph TD
     A[開始] --> B[処理];
     B --> C{判断};
     C -- はい --> D[処理1];
     C -- いいえ --> E[処理2];
     D --> F[終了];
-    E --> F;`,
+    E --> F;
+`,
+    options: { transparent: true },
+  },
+
+  {
+    title: 'Mermaid graph TD Cluster',
+    category: 'Basic',
+    description: 'Mermaid basic.',
+    source: `
+graph TD
+    subgraph グループ1
+        A[処理A] --> B[処理B]
+    end
+    subgraph グループ2
+        C[処理C] --> D[処理D]
+    end
+    B --> C
+`,
+    options: { transparent: true },
+  },
+
+  {
+    title: 'Mermaid graph State Diagram v2',
+    category: 'Basic',
+    description: 'Mermaid basic.',
+    source: `
+stateDiagram-v2
+    [*] --> アイドル
+    
+    state アイドル {
+        [*] --> 省電力モード
+        省電力モード --> フル稼働: イベント発生
+        フル稼働 --> 省電力モード: タイムアウト
+    }
+    
+    アイドル --> 処理中: タスク開始
+    処理中 --> アイドル: タスク完了
+`,
+    options: { transparent: true },
+  },
+
+
+  {
+    title: 'Mermaid graph Sequence Diagram',
+    category: 'Basic',
+    description: 'Mermaid basic.',
+    source: `
+sequenceDiagram
+    participant Client
+    participant Server
+    participant Database
+    
+    Client->>+Server: リクエスト送信
+    Server->>+Database: データ問い合わせ
+    Database-->>-Server: 結果返却
+    Server-->>-Client: レスポンス送信
+    
+    Note over Client,Server: REST API通信
+    
+    alt データあり
+        Client->>Server: データ更新要求
+        Server->>Database: 更新実行
+    else データなし
+        Client->>Server: データ作成要求
+        Server->>Database: 作成実行
+    end
+`,
     options: { transparent: true },
   },
 

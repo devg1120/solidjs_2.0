@@ -7,8 +7,8 @@ site/
 *.tsbuildinfo
 
 # Generated files
-index.html
-editor.html
+#index.html
+#editor.html
 
 # IDE
 .idea/

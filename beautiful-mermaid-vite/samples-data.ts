@@ -19,7 +19,32 @@ export interface Sample {
   options?: { bg?: string; fg?: string; line?: string; accent?: string; muted?: string; surface?: string; border?: string; font?: string; padding?: number; transparent?: boolean; interactive?: boolean }
 }
 
+
+/*
+graph TD
+    A[開始] --> B[処理];
+    B --> C{判断};
+    C -- はい --> D[処理1];
+    C -- いいえ --> E[処理2];
+    D --> F[終了];
+    E --> F;
+*/
+
 export const samples: Sample[] = [
+
+  {
+    title: 'Mermaid graph TD',
+    category: 'Basic',
+    description: 'Mermaid basic.',
+    source: `graph TD
+    A[開始] --> B[処理];
+    B --> C{判断};
+    C -- はい --> D[処理1];
+    C -- いいえ --> E[処理2];
+    D --> F[終了];
+    E --> F;`,
+    options: { transparent: true },
+  },
 
   // ══════════════════════════════════════════════════════════════════════════
   //  HERO — Showcase diagram

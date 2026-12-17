@@ -78,7 +78,8 @@ function drawBoxWithGridDimensions(node: AsciiNode, graph: AsciiGraph): Canvas {
   // State-end uses double border to differentiate from state-start
   const isDoubleBox = node.shape === 'state-end'
   const hChar = useAscii ? (isDoubleBox ? '=' : '-') : (isDoubleBox ? '═' : '─')
-  const vChar = useAscii ? (isDoubleBox ? '‖' : '|') : (isDoubleBox ? '║' : '│')
+  //const vChar = useAscii ? (isDoubleBox ? '‖' : '|') : (isDoubleBox ? '║' : '│')
+  const vChar = useAscii ? (isDoubleBox ? '║' : '│') : (isDoubleBox ? '║' : '│')
 
   // Double-box corners (for state-end)
   const doubleCorners = useAscii
@@ -1355,6 +1356,13 @@ export function drawGraph(graph: AsciiGraph): Canvas {
   graph.canvas = mergeCanvases(graph.canvas, zero, useAscii, ...boxStartCanvases)
   fillRolesFromCanvases(graph.roleCanvas, boxStartCanvases, zero, 'junction')
 
+  // ▼ 追加：エッジ線・コーナーがノード枠線を上書きするのを防ぐ
+  for (const node of graph.nodes) {
+    if (node.drawingCoord && node.drawing) {
+      graph.canvas = mergeCanvases(graph.canvas, node.drawingCoord, useAscii, node.drawing)
+      fillRolesForNodeBox(graph.roleCanvas, node.drawing, node.drawingCoord)
+    }
+  }
   graph.canvas = mergeCanvases(graph.canvas, zero, useAscii, ...arrowHeadStartCanvases)
   fillRolesFromCanvases(graph.roleCanvas, arrowHeadStartCanvases, zero, 'arrow')
 

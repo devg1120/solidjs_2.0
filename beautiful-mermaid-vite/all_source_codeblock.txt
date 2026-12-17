@@ -5,22 +5,6 @@
 .
 |--.agents
 |  |--skills
-|--.git
-|  |--hooks
-|  |--info
-|  |--logs
-|  |  |--refs
-|  |  |  |--heads
-|  |  |  |--remotes
-|  |  |  |  |--origin
-|  |--objects
-|  |  |--info
-|  |  |--pack
-|  |--refs
-|  |  |--heads
-|  |  |--remotes
-|  |  |  |--origin
-|  |  |--tags
 |--.github
 |  |--workflows
 |--bench.ts
@@ -532,18 +516,70 @@ function updatePreview() {
       const svg = renderMermaidSVG(code, { ...theme, interactive: true });
       previewStage.innerHTML = svg;
       lastOutput = svg;
+
+   } else {
+      const ascii = renderMermaidASCII(code, {
+        useAscii: mode === 'ascii-pure',
+        colorMode: 'html',
+        theme: diagramColorsToAsciiTheme(theme),
+      });
+
+      // 1. 先に DOM へ要素を生成して挿入する
+      previewStage.innerHTML = `<pre id="ascii-output">${ascii}</pre>`;
+
+      // 2. 挿入した後の要素を取得して等幅フォントを適用する
+      const asciiOut = document.getElementById('ascii-output');
+      if (asciiOut) {
+        asciiOut.style.setProperty(
+          'font-family',
+          "'Cascadia Mono', 'BIZ UDGothic', 'MS Gothic', 'Courier New', monospace",
+          'important'
+        );
+        asciiOut.style.setProperty('font-size', '12px', 'important');
+        asciiOut.style.setProperty('line-height', '1.2', 'important');
+        asciiOut.style.setProperty('letter-spacing', '0px', 'important');
+        asciiOut.style.setProperty('font-variant-ligatures', 'none', 'important');
+        asciiOut.style.setProperty('white-space', 'pre', 'important');
+        asciiOut.style.setProperty('margin', '0', 'important');
+      }
+
+      lastOutput = renderMermaidASCII(code, {
+        useAscii: mode === 'ascii-pure',
+        colorMode: 'none',
+      });
+    }
+/*
     } else {
       const ascii = renderMermaidASCII(code, {
         useAscii: mode === 'ascii-pure',
         colorMode: 'html',
         theme: diagramColorsToAsciiTheme(theme),
       });
+
+     const asciiOut = document.getElementById('ascii-output');
+      if (asciiOut) {
+        asciiOut.style.setProperty(
+          'font-family',
+          "'Cascadia Mono', 'BIZ UDGothic', 'MS Gothic', 'Courier New', monospace",
+          'important'
+        );
+        asciiOut.style.setProperty('font-size', '12px', 'important');
+        asciiOut.style.setProperty('line-height', '1.2', 'important');
+        asciiOut.style.setProperty('letter-spacing', '0px', 'important');
+        asciiOut.style.setProperty('font-variant-ligatures', 'none', 'important');
+        asciiOut.style.setProperty('white-space', 'pre', 'important');
+        asciiOut.style.setProperty('margin', '0', 'important');
+      }
+
       previewStage.innerHTML = `<pre id="ascii-output">${ascii}</pre>`;
       lastOutput = renderMermaidASCII(code, {
         useAscii: mode === 'ascii-pure',
         colorMode: 'none',
       });
+
+
     }
+    */
   } catch (err) {
     previewStage.innerHTML = `<pre style="color:#ef4444;font-size:0.85rem;">${String(err)}</pre>`;
     lastOutput = '';
@@ -6070,7 +6106,8 @@ function drawBoxWithGridDimensions(node: AsciiNode, graph: AsciiGraph): Canvas {
   // State-end uses double border to differentiate from state-start
   const isDoubleBox = node.shape === 'state-end'
   const hChar = useAscii ? (isDoubleBox ? '=' : '-') : (isDoubleBox ? '═' : '─')
-  const vChar = useAscii ? (isDoubleBox ? '‖' : '|') : (isDoubleBox ? '║' : '│')
+  //const vChar = useAscii ? (isDoubleBox ? '‖' : '|') : (isDoubleBox ? '║' : '│')
+  const vChar = useAscii ? (isDoubleBox ? '║' : '│') : (isDoubleBox ? '║' : '│')
 
   // Double-box corners (for state-end)
   const doubleCorners = useAscii
@@ -7347,6 +7384,13 @@ export function drawGraph(graph: AsciiGraph): Canvas {
   graph.canvas = mergeCanvases(graph.canvas, zero, useAscii, ...boxStartCanvases)
   fillRolesFromCanvases(graph.roleCanvas, boxStartCanvases, zero, 'junction')
 
+  // ▼ 追加：エッジ線・コーナーがノード枠線を上書きするのを防ぐ
+  for (const node of graph.nodes) {
+    if (node.drawingCoord && node.drawing) {
+      graph.canvas = mergeCanvases(graph.canvas, node.drawingCoord, useAscii, node.drawing)
+      fillRolesForNodeBox(graph.roleCanvas, node.drawing, node.drawingCoord)
+    }
+  }
   graph.canvas = mergeCanvases(graph.canvas, zero, useAscii, ...arrowHeadStartCanvases)
   fillRolesFromCanvases(graph.roleCanvas, arrowHeadStartCanvases, zero, 'arrow')
 
@@ -17962,11 +18006,28 @@ function renderSamples() {
     } catch (err) {
       svgPanel.innerHTML = `<pre style="color:#ef4444;font-size:0.8rem;">SVG Error: ${escapeHtml(String(err))}</pre>`;
     }
+   
 
     // 3. ASCII プレビューパネル
     const asciiPanel = document.createElement('div');
     asciiPanel.className = 'panel ascii-panel';
+    // ▼ 横長コンテンツでも左端が切れないように設定
+    asciiPanel.style.display = 'flex';
+    asciiPanel.style.alignItems = 'center';
+    asciiPanel.style.justifyContent = 'flex-start';
+    asciiPanel.style.overflowX = 'auto';
+
     const asciiPre = document.createElement('pre');
+
+    asciiPre.style.fontFamily = "'Cascadia Mono', 'BIZ UDGothic', 'MS Gothic', 'Courier New', monospace";
+    asciiPre.style.fontSize = '12px';
+    asciiPre.style.lineHeight = '1.2';
+    asciiPre.style.letterSpacing = '0px';
+    asciiPre.style.fontVariantLigatures = 'none';
+    asciiPre.style.whiteSpace = 'pre';
+    asciiPre.style.margin = '0 auto';
+
+
     try {
       const asciiOpts = globalTheme
         ? { theme: diagramColorsToAsciiTheme(globalTheme), colorMode: 'html' as const }
@@ -21750,8 +21811,8 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5173,
-    open: true,
+    port: 3000,
+    open: false,
   },
 });
 

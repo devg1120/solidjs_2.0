@@ -38,11 +38,35 @@ themeNames.forEach((name) => {
   themeSelect.appendChild(option);
 });
 
+/*
 const savedTheme = localStorage.getItem('bm-theme');
 if (savedTheme && themeNames.includes(savedTheme)) {
   themeSelect.value = savedTheme;
 } else if (themeNames.includes('tokyo-night')) {
   themeSelect.value = 'tokyo-night';
+}
+*/
+
+const savedTheme = localStorage.getItem('bm-theme') || 'nord';
+if (savedTheme && themeNames.includes(savedTheme)) {
+  themeSelect.value = savedTheme;
+} else if (themeNames.includes('nord')) {
+  themeSelect.value = 'nord';
+}
+
+
+function applyEditorThemeColors() {
+  const theme = THEMES[themeSelect.value] || THEMES['nord'] || THEMES['github-light'];
+  document.body.style.setProperty('--t-bg', theme.bg);
+  document.body.style.setProperty('--t-fg', theme.fg);
+  document.body.style.setProperty('--t-accent', theme.accent || '#3b82f6');
+  document.body.style.backgroundColor = theme.bg;
+  document.body.style.color = theme.fg;
+
+  previewStage.style.backgroundColor = theme.bg;
+  if (previewStage.parentElement) {
+    previewStage.parentElement.style.backgroundColor = theme.bg;
+  }
 }
 
 // URLハッシュからコード復元（「Open in Editor ↗」や共有リンクから開かれた場合）
@@ -66,28 +90,91 @@ function updatePreview() {
   const code = codeInput.value;
   const mode = modeSelect.value;
   const theme = THEMES[themeSelect.value] || THEMES['github-light'];
+  applyEditorThemeColors();
 
   document.body.style.setProperty('--t-bg', theme.bg);
   document.body.style.setProperty('--t-fg', theme.fg);
   document.body.style.setProperty('--t-accent', theme.accent || '#3b82f6');
+
+  const parentEl = previewStage.parentElement;
+  if (parentEl) {
+    parentEl.style.display = 'flex';
+    parentEl.style.alignItems = 'center';
+    parentEl.style.justifyContent = 'flex-start';
+    parentEl.style.overflow = 'auto';
+  }
+  previewStage.style.margin = 'auto';
+  previewStage.style.transform = 'none';
 
   try {
     if (mode === 'svg') {
       const svg = renderMermaidSVG(code, { ...theme, interactive: true });
       previewStage.innerHTML = svg;
       lastOutput = svg;
+      applyZoom(); // 現在のズーム倍率をSVGの実寸に反映
+   } else {
+      const ascii = renderMermaidASCII(code, {
+        useAscii: mode === 'ascii-pure',
+        colorMode: 'html',
+        theme: diagramColorsToAsciiTheme(theme),
+      });
+
+      // 1. 先に DOM へ要素を生成して挿入する
+      previewStage.innerHTML = `<pre id="ascii-output">${ascii}</pre>`;
+
+      // 2. 挿入した後の要素を取得して等幅フォントを適用する
+      const asciiOut = document.getElementById('ascii-output');
+      if (asciiOut) {
+        asciiOut.style.setProperty(
+          'font-family',
+          "'Cascadia Mono', 'BIZ UDGothic', 'MS Gothic', 'Courier New', monospace",
+          'important'
+        );
+        asciiOut.style.setProperty('font-size', '12px', 'important');
+        asciiOut.style.setProperty('line-height', '1.2', 'important');
+        asciiOut.style.setProperty('letter-spacing', '0px', 'important');
+        asciiOut.style.setProperty('font-variant-ligatures', 'none', 'important');
+        asciiOut.style.setProperty('white-space', 'pre', 'important');
+        asciiOut.style.setProperty('margin', '0', 'important');
+      }
+
+      lastOutput = renderMermaidASCII(code, {
+        useAscii: mode === 'ascii-pure',
+        colorMode: 'none',
+      });
+    }
+/*
     } else {
       const ascii = renderMermaidASCII(code, {
         useAscii: mode === 'ascii-pure',
         colorMode: 'html',
         theme: diagramColorsToAsciiTheme(theme),
       });
+
+     const asciiOut = document.getElementById('ascii-output');
+      if (asciiOut) {
+        asciiOut.style.setProperty(
+          'font-family',
+          "'Cascadia Mono', 'BIZ UDGothic', 'MS Gothic', 'Courier New', monospace",
+          'important'
+        );
+        asciiOut.style.setProperty('font-size', '12px', 'important');
+        asciiOut.style.setProperty('line-height', '1.2', 'important');
+        asciiOut.style.setProperty('letter-spacing', '0px', 'important');
+        asciiOut.style.setProperty('font-variant-ligatures', 'none', 'important');
+        asciiOut.style.setProperty('white-space', 'pre', 'important');
+        asciiOut.style.setProperty('margin', '0', 'important');
+      }
+
       previewStage.innerHTML = `<pre id="ascii-output">${ascii}</pre>`;
       lastOutput = renderMermaidASCII(code, {
         useAscii: mode === 'ascii-pure',
         colorMode: 'none',
       });
+
+
     }
+    */
   } catch (err) {
     previewStage.innerHTML = `<pre style="color:#ef4444;font-size:0.85rem;">${String(err)}</pre>`;
     lastOutput = '';

@@ -29,9 +29,16 @@ themeKeys.forEach((key) => {
 //if (currentThemeKey && !THEMES[currentThemeKey]) currentThemeKey = '';
 //themeSelect.value = currentThemeKey;
 
-let currentThemeKey = localStorage.getItem('bm-theme') || 'nord';
-if (currentThemeKey && !THEMES[currentThemeKey]) currentThemeKey = 'nord';
+const tn = "github-light"
+
+//let currentThemeKey = localStorage.getItem('bm-theme') || 'nord';
+//if (currentThemeKey && !THEMES[currentThemeKey]) currentThemeKey = 'nord';
+
+let currentThemeKey = localStorage.getItem('bm-theme') || 'github-light';
+if (currentThemeKey && !THEMES[currentThemeKey]) currentThemeKey = 'github-light';
+
 themeSelect.value = currentThemeKey;
+applyPageTheme(); 
 
 // 現在のデータセットを取得
 function getCurrentDataset(): Sample[] {
@@ -124,6 +131,36 @@ function renderSamples() {
     sourcePanel.appendChild(pre);
     sourcePanel.appendChild(editBtn);
 
+
+    // 2. SVG プレビューパネル（原寸表示＋左端が切れないスクロール対応）
+    const svgPanel = document.createElement('div');
+    svgPanel.className = 'panel svg-panel';
+    svgPanel.style.display = 'flex';
+    svgPanel.style.alignItems = 'center';
+    svgPanel.style.justifyContent = 'flex-start';
+    svgPanel.style.overflow = 'auto';
+
+    const renderOpts = globalTheme
+      ? { ...sample.options, ...globalTheme }
+      : { ...sample.options };
+    if (renderOpts.bg) {
+      svgPanel.style.background = renderOpts.bg;
+    }
+
+    try {
+      svgPanel.innerHTML = renderMermaidSVG(sample.source, renderOpts);
+      const svgEl = svgPanel.querySelector('svg');
+      if (svgEl) {
+        // 縮小（max-width: 100%）を解除して原寸サイズで表示し、はみ出し時は左端起点でスクロール
+        svgEl.style.setProperty('max-width', 'none', 'important');
+        svgEl.style.setProperty('max-height', 'none', 'important');
+        svgEl.style.setProperty('flex-shrink', '0', 'important');
+        svgEl.style.setProperty('margin', 'auto', 'important');
+      }
+    } catch (err) {
+      svgPanel.innerHTML = `<pre style="color:#ef4444;font-size:0.8rem;">SVG Error: ${escapeHtml(String(err))}</pre>`;
+    }
+/*
     // 2. SVG プレビューパネル
     const svgPanel = document.createElement('div');
     svgPanel.className = 'panel svg-panel';
@@ -139,11 +176,28 @@ function renderSamples() {
     } catch (err) {
       svgPanel.innerHTML = `<pre style="color:#ef4444;font-size:0.8rem;">SVG Error: ${escapeHtml(String(err))}</pre>`;
     }
-
+   
+*/
     // 3. ASCII プレビューパネル
     const asciiPanel = document.createElement('div');
     asciiPanel.className = 'panel ascii-panel';
+    // ▼ 横長コンテンツでも左端が切れないように設定
+    asciiPanel.style.display = 'flex';
+    asciiPanel.style.alignItems = 'center';
+    asciiPanel.style.justifyContent = 'flex-start';
+    asciiPanel.style.overflowX = 'auto';
+
     const asciiPre = document.createElement('pre');
+
+    asciiPre.style.fontFamily = "'Cascadia Mono', 'BIZ UDGothic', 'MS Gothic', 'Courier New', monospace";
+    asciiPre.style.fontSize = '12px';
+    asciiPre.style.lineHeight = '1.2';
+    asciiPre.style.letterSpacing = '0px';
+    asciiPre.style.fontVariantLigatures = 'none';
+    asciiPre.style.whiteSpace = 'pre';
+    asciiPre.style.margin = '0 auto';
+
+
     try {
       const asciiOpts = globalTheme
         ? { theme: diagramColorsToAsciiTheme(globalTheme), colorMode: 'html' as const }
@@ -201,5 +255,14 @@ randomThemeBtn.addEventListener('click', () => {
 });
 
 // 初回起動処理
+//updateCategoryOptions();
+//renderSamples();
+
+// 初回起動処理
+applyPageTheme();
 updateCategoryOptions();
-renderSamples();
+// 1フレーム待機してテーマ背景色を先に画面へ反映させてから重たいSVG生成を実行
+requestAnimationFrame(() => {
+  renderSamples();
+});
+

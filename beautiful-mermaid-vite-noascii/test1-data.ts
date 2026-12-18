@@ -27,27 +27,25 @@ export interface Sample {
 
 export const test1: Sample[] = [
 
-  {
-    title: 'TEST1 Mermaid graph TD',
-    category: 'Basic',
-    description: 'Mermaid basic.',
-    source: `
-graph TD
-    A[開始] --> B[処理];
-    B --> C{判断};
-    C -- はい --> D[処理1];
-    C -- いいえ --> E[処理2];
-    D --> F[終了];
-    E --> F;
-`,
-    options: { transparent: true },
-  },
+{title: 'コメントアウト',
+ category: 'basic',
+ description: 'comment',
+ source: `
+ flowchart TB
+    A --- B
 
-  {
-    title: 'Mermaid flowchart LR',
-    category: 'Basic',
-    description: 'Mermaid basic.',
-    source: `
+    %% C と D に分岐する
+    B --- C & D
+`},
+
+{title: 'ノードの繋ぎ方',
+ category: 'basic',
+ description: `
+ <ul style="padding-inline-start:40px;">
+  <li>ノードの接続は&で一度に複数指定できる</li>
+  <li>1行にノードの接続を連続で指定することも可能</li>
+ </ul>`,
+ source: `
 flowchart LR
     %% 接続先を複数指定
     A --- B & C
@@ -58,35 +56,175 @@ flowchart LR
     %% 連続で接続を指定
     E --- F --- G
 
-`,
-    options: { transparent: true },
-  },
+`},
 
-  {
-    title: 'Mermaid flowchart TD',
-    category: 'Basic',
-    description: 'Mermaid basic.',
-    source: `
-    %%{init: {'theme':'dark'}}%%
-flowchart TD
-    %% 接続先を複数指定
+{title: 'フローチャートの方向',
+ category: 'layout',
+ description: `
+ <ul style="padding-inline-start:40px;">
+  <li>flowchartの横のTBorTD/BT/LR/RLによってメインのチャートの方向を決められる</li>
+ </ul>`,
+ source: `
+%% 「TB」を変える
+flowchart TB
     A --- B & C
+    B --- D & E
 
-    %% 接続元を複数指定
-    C & D --- E
+`},
+{title: '',
+ category: 'layout',
+ description: '下から上',
+ source: `
+flowchart BT
+    A --- B & C
+    B --- D & E
+`},
 
-    %% 連続で接続を指定
-    E --- F --- G
+{title: '',
+ category: 'layout',
+ description: '左から右',
+ source: `
+flowchart LR
+    A --- B & C
+    B --- D & E
+`},
+{title: '',
+ category: 'layout',
+ description: '右から左',
+ source: `
+flowchart RL
+    A --- B & C
+    B --- D & E
+`},
 
-`,
-    options: { transparent: true },
-  },
+{title: '線の種類',
+ category: 'edge',
+ description: '',
+ source: `
+flowchart LR
+    1 --- 2
+    3 === 4
+    5 -.- 6
+    A --> B
+    C ==> D
+    E -.-> F
+    G --> H
+    i --- j --- k
+    linkStyle 6 stroke:#f7768e,stroke-width:2px
+    style C fill:#10b981,stroke:#059669
 
-  {
-    title: 'Mermaid flowchart TB',
-    category: 'Basic',
-    description: 'Mermaid basic.',
-    source: `
+`},
+
+{title: 'ノードの種類',
+ category: 'node',
+ description: '',
+ source: `
+flowchart TB
+    A["四角"]
+    B("四角2")
+    C[["四角3"]]
+    D(["小判形"])
+
+    E(("円"))
+    F((("円2")))
+    G[("円筒")]
+
+`},
+
+{title: 'ノードの種類',
+ category: 'node',
+ description: '',
+ source: `
+flowchart TB
+    H>"旗形"]
+    I{"ひし形"}
+    J{{"六角形"}}
+
+    K[/"平行四辺形"/]
+    L[\"平行四辺形2"\]
+    M[/"台形"\]
+    N[\"台形2"/]
+
+`},
+
+{title: 'ノードグループの作成',
+ category: 'node-group',
+ description: 'subgraph～endで囲うことでノードのグループを作成できる',
+ source: `
+flowchart TB
+
+    subgraph 1st
+        A --- B
+    end
+
+    subgraph 2nd
+        C --- D
+    end
+`},
+{title: 'ノードグループの作成2',
+ category: 'node-group',
+ description: 'ノードからグループへの接続も可能',
+ source: `
+flowchart LR
+
+    %% 他のグループのノードに接続
+    A --> C
+
+    %% ノードからグループに接続
+    C --> 1st
+
+    %% グループからノードに接続
+    2nd --> B
+
+    %% グループからグループへ接続
+    1st <--> 2nd
+
+    subgraph 1st
+        A
+        B
+    end
+
+    subgraph 2nd
+        C
+        D
+    end
+`},
+
+{title: 'ノードグループの作成3',
+ category: 'node-group',
+ description: 'directionを使うことでflowchartとは別にグループ内のチャート方向を設定できる',
+ source: `
+flowchart TB
+
+    subgraph 1st
+        %% 上から下
+        direction TB
+        A --> B
+    end
+
+    subgraph 2nd
+        %% 下から上
+        direction BT
+        C --> D
+    end
+
+    subgraph 3rd
+        %% 左から右
+        direction LR
+        E --> F
+    end
+
+    subgraph 4th
+        %% 右から左
+        direction RL    
+        G --> H
+    end
+`},
+
+{title: 'ノードグループの作成4',
+ category: 'node-group',
+ description: 'グループ内にグループを作成することも可能',
+ source: `
 flowchart TB
 
     subgraph 1st
@@ -102,97 +240,16 @@ flowchart TB
             E --> F
         end
     end
-
-`,
-    options: { transparent: true },
-  },
-
-  {
-    title: 'Mermaid graph TD Cluster',
-    category: 'Basic',
-    description: 'Mermaid basic.',
-    source: `
-graph TD
-    subgraph グループ1
-        A[処理A] --> B[処理B]
-    end
-    subgraph グループ2
-        C[処理C] --> D[処理D]
-    end
-    B --> C
-`,
-    options: { transparent: true },
-  },
-
-  {
-    title: 'Mermaid graph State Diagram v2',
-    category: 'Basic',
-    description: 'Mermaid basic.',
-    source: `
-stateDiagram-v2
-    [*] --> アイドル
-    
-    state アイドル {
-        [*] --> 省電力モード
-        省電力モード --> フル稼働: イベント発生
-        フル稼働 --> 省電力モード: タイムアウト
-    }
-    
-    アイドル --> 処理中: タスク開始
-    処理中 --> アイドル: タスク完了
-`,
-    options: { transparent: true },
-  },
+`},
 
 
-  {
-    title: 'Mermaid graph Sequence Diagram',
-    category: 'Basic',
-    description: 'Mermaid basic.',
-    source: `
-sequenceDiagram
-    participant Client
-    participant Server
-    participant Database
-    
-    Client->>+Server: リクエスト送信
-    Server->>+Database: データ問い合わせ
-    Database-->>-Server: 結果返却
-    Server-->>-Client: レスポンス送信
-    
-    Note over Client,Server: REST API通信
-    
-    alt データあり
-        Client->>Server: データ更新要求
-        Server->>Database: 更新実行
-    else データなし
-        Client->>Server: データ作成要求
-        Server->>Database: 作成実行
-    end
-`,
-    options: { transparent: true },
-  },
 
-  // ══════════════════════════════════════════════════════════════════════════
-  //  HERO — Showcase diagram
-  // ══════════════════════════════════════════════════════════════════════════
 
-  {
-    title: 'Beautiful Mermaid',
-    category: 'Hero',
-    description: 'Mermaid rendering, made beautiful.',
-    source: `stateDiagram-v2
-    direction LR
-    [*] --> Input
-    Input --> Parse: DSL
-    Parse --> Layout: AST
-    Layout --> SVG: Vector
-    Layout --> ASCII: Text
-    SVG --> Theme
-    ASCII --> Theme
-    Theme --> Output
-    Output --> [*]`,
-    options: { transparent: true },
-  },
-
+{title: '',
+ category: '',
+ description: '',
+ source: `
+ flowchart LR 
+    A --- B
+`},
 ]

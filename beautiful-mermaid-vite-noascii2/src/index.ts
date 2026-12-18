@@ -23,8 +23,8 @@ export type { RenderOptions, MermaidGraph, PositionedGraph } from './types.ts'
 export type { DiagramColors, ThemeName } from './theme.ts'
 export { fromShikiTheme, THEMES, DEFAULTS } from './theme.ts'
 export { parseMermaid } from './parser.ts'
-export { renderMermaidASCII, renderMermaidAscii } from './ascii/index.ts'
-export type { AsciiRenderOptions } from './ascii/index.ts'
+//export { renderMermaidASCII, renderMermaidAscii } from './ascii/index.ts'
+//export type { AsciiRenderOptions } from './ascii/index.ts'
 
 import { decodeXML } from 'entities'
 import { parseMermaid } from './parser.ts'
@@ -108,6 +108,100 @@ function buildColors(options: RenderOptions): DiagramColors {
  * })
  * ```
  */
+
+
+
+/**
+ * Mermaid ソース先頭付近の `%%{init: ...}%%` ディレクティブを解析し、
+ * RenderOptions（nodeSpacing, layerSpacing, padding, edgeLabelBorder 等）を抽出する。
+ */
+function extractInitOptions(text: string): Partial<RenderOptions> {
+  const match = text.match(/%%\{\s*init\s*:\s*(\{[\s\S]*?\})\s*\}%%/i)
+  if (!match) return {}
+
+  try {
+    // Mermaid はシングルクォート（{'flowchart': ...}）を許容するため JSON 形式へ正規化
+    const raw = match[1]!
+      .replace(/'/g, '"')
+      .replace(/,\s*([}\]])/g, '$1') // 末尾カンマ除去
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+
+    const extracted: Partial<RenderOptions> = {}
+    const fc = (parsed.flowchart ?? parsed) as Record<string, unknown>
+
+    if (typeof fc.nodeSpacing === 'number') {
+      extracted.nodeSpacing = fc.nodeSpacing
+    }
+    // Mermaid 標準の rankSpacing と、本ライブラリの layerSpacing の両方を受け付ける
+    if (typeof fc.layerSpacing === 'number') {
+      extracted.layerSpacing = fc.layerSpacing
+    } else if (typeof fc.rankSpacing === 'number') {
+      extracted.layerSpacing = fc.rankSpacing
+    }
+    if (typeof fc.padding === 'number') {
+      extracted.padding = fc.padding
+    } else if (typeof fc.diagramPadding === 'number') {
+      extracted.padding = fc.diagramPadding
+    }
+    if (typeof fc.edgeLabelBorder === 'boolean') {
+      extracted.edgeLabelBorder = fc.edgeLabelBorder
+    }
+
+    return extracted
+  } catch {
+    // 構文不正な init ディレクティブは無視して通常描画へフォールバック
+    return {}
+  }
+}
+
+export function renderMermaidSVG(
+  text: string,
+  options: RenderOptions = {}
+): string {
+  text = decodeXML(text)
+
+  // コード内の %%{init: ...}%% を抽出し、コード側の指定を優先してマージ
+  const initOpts = extractInitOptions(text)
+  const mergedOptions: RenderOptions = { ...options, ...initOpts }
+
+  const colors = buildColors(mergedOptions)
+  const font = mergedOptions.font ?? 'Inter'
+  const transparent = mergedOptions.transparent ?? false
+  const diagramType = detectDiagramType(text)
+
+  const lines = text.split('\n').map(l => l.trim()).filter(l => l.length > 0 && !l.startsWith('%%'))
+
+  switch (diagramType) {
+    case 'sequence': {
+      const diagram = parseSequenceDiagram(lines)
+      const positioned = layoutSequenceDiagram(diagram, mergedOptions)
+      return renderSequenceSvg(positioned, colors, font, transparent)
+    }
+    case 'class': {
+      const diagram = parseClassDiagram(lines)
+      const positioned = layoutClassDiagramSync(diagram, mergedOptions)
+      return renderClassSvg(positioned, colors, font, transparent)
+    }
+    case 'er': {
+      const diagram = parseErDiagram(lines)
+      const positioned = layoutErDiagramSync(diagram, mergedOptions)
+      return renderErSvg(positioned, colors, font, transparent)
+    }
+    case 'xychart': {
+      const chart = parseXYChart(lines)
+      const positioned = layoutXYChart(chart, mergedOptions)
+      return renderXYChartSvg(positioned, colors, font, transparent, mergedOptions.interactive ?? false)
+    }
+    case 'flowchart':
+    default: {
+      const graph = parseMermaid(text)
+      const positioned = layoutGraphSync(graph, mergedOptions)
+      return renderSvg(positioned, colors, font, transparent, mergedOptions.edgeLabelBorder ?? true)
+    }
+  }
+}
+
+/*
 export function renderMermaidSVG(
   text: string,
   options: RenderOptions = {}
@@ -148,10 +242,13 @@ export function renderMermaidSVG(
     default: {
       const graph = parseMermaid(text)
       const positioned = layoutGraphSync(graph, options)
-      return renderSvg(positioned, colors, font, transparent)
+      //return renderSvg(positioned, colors, font, transparent)
+      return renderSvg(positioned, colors, font, transparent, options.edgeLabelBorder ?? true)
+
     }
   }
 }
+*/
 
 /**
  * Render Mermaid diagram text to an SVG string — async.
@@ -159,6 +256,9 @@ export function renderMermaidSVG(
  * Same result as renderMermaidSVG() but returns a Promise.
  * Useful in async contexts (server handlers, data loaders, etc.)
  */
+
+
+
 export async function renderMermaidSVGAsync(
   text: string,
   options: RenderOptions = {}

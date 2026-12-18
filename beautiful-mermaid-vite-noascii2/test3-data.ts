@@ -32,7 +32,7 @@ export const test3: Sample[] = [
     category: 'Basic',
     description: 'Mermaid basic.',
     source: `
-graph TD
+graph LR 
     A[開始] --> B[処理];
     B --> C{判断};
     C -- はい --> D[処理1];
@@ -43,6 +43,78 @@ graph TD
     options: { transparent: true },
   },
 
+  {
+    title: 'エッジラベル制御',
+    category: 'edge-label',
+    description: '',
+    source: `
+graph LR 
+    A[開始] --> B[処理];
+    B --> C{判断};
+    C -- はい --> D[処理1];
+    C -- いいえ --> E[処理2];
+    D --> F[終了];
+    E --> F;
+
+    %% 全エッジのラベル枠を消す（デフォルト変更）
+    linkStyle default label-border:none
+
+    %% 特定のエッジ（例: 2番目「はい」）だけ枠ありに戻す
+    linkStyle 3 label-border:solid
+`,
+    options: { transparent: true },
+  },
+  {
+    title: 'エッジラベル制御',
+    category: 'edge-label',
+    description: '',
+    source: `
+graph TD
+    A[開始] --> B[処理];
+    B --> C{判断};
+    C -- はい --> D[処理1];
+    C -- いいえ --> E[処理2];
+    D --> F[終了];
+    E --> F;
+
+    %% 全エッジのラベル枠を消す（デフォルト変更）
+    linkStyle default label-border:none
+
+`,
+  },
+
+{
+  title: '間隔調整サンプル',
+  category: 'Basic',
+  description: '上下を詰め、分岐の左右間隔を広げた例',
+  source: `graph TD
+    A[開始] --> B[処理];
+    B --> C{判断};
+    C -- はい --> D[処理1];
+    C -- いいえ --> E[処理2];
+    D --> F[終了];
+    E --> F;
+    linkStyle default label-border:none`,
+  options: {
+    layerSpacing: 26,
+    nodeSpacing: 100,
+  },
+},
+
+{
+  title: '%%initサンプル',
+  category: 'Basic',
+  description: '上下を詰め、分岐の左右間隔を広げた例',
+  source: `
+%%{init: {'flowchart': {'nodeSpacing': 90, 'rankSpacing': 28, 'edgeLabelBorder': false}}}%%
+graph TD
+    A[開始] --> B[処理];
+    B --> C{判断};
+    C -- はい --> D[処理1];
+    C -- いいえ --> E[処理2];
+    D --> F[終了];
+    E --> F;`,
+},
   {
     title: 'Mermaid flowchart LR',
     category: 'Basic',

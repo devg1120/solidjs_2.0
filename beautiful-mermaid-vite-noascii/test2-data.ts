@@ -28,171 +28,88 @@ export interface Sample {
 export const test2: Sample[] = [
 
   {
-    title: 'TEST2 Mermaid graph TD',
-    category: 'Basic',
-    description: 'Mermaid basic.',
+    title: 'Flowcharts',
+    category: 'basic',
+    description: '',
     source: `
 graph TD
-    A[開始] --> B[処理];
-    B --> C{判断};
-    C -- はい --> D[処理1];
-    C -- いいえ --> E[処理2];
-    D --> F[終了];
-    E --> F;
+  A[Start] --> B{Decision}
+  B -->|Yes| C[Process]
+  B -->|No| D[End]
+  C --> D
 `,
     options: { transparent: true },
   },
 
   {
-    title: 'Mermaid flowchart LR',
-    category: 'Basic',
-    description: 'Mermaid basic.',
-    source: `
-flowchart LR
-    %% 接続先を複数指定
-    A --- B & C
-
-    %% 接続元を複数指定
-    C & D --- E
-
-    %% 連続で接続を指定
-    E --- F --- G
-
-`,
-    options: { transparent: true },
-  },
-
-  {
-    title: 'Mermaid flowchart TD',
-    category: 'Basic',
-    description: 'Mermaid basic.',
-    source: `
-    %%{init: {'theme':'dark'}}%%
-flowchart TD
-    %% 接続先を複数指定
-    A --- B & C
-
-    %% 接続元を複数指定
-    C & D --- E
-
-    %% 連続で接続を指定
-    E --- F --- G
-
-`,
-    options: { transparent: true },
-  },
-
-  {
-    title: 'Mermaid flowchart TB',
-    category: 'Basic',
-    description: 'Mermaid basic.',
-    source: `
-flowchart TB
-
-    subgraph 1st
-        A --> B & C & 3rd
-
-        subgraph 2nd
-            direction LR
-            C --> D
-        end
-
-        subgraph 3rd
-            direction LR
-            E --> F
-        end
-    end
-
-`,
-    options: { transparent: true },
-  },
-
-  {
-    title: 'Mermaid graph TD Cluster',
-    category: 'Basic',
-    description: 'Mermaid basic.',
-    source: `
-graph TD
-    subgraph グループ1
-        A[処理A] --> B[処理B]
-    end
-    subgraph グループ2
-        C[処理C] --> D[処理D]
-    end
-    B --> C
-`,
-    options: { transparent: true },
-  },
-
-  {
-    title: 'Mermaid graph State Diagram v2',
-    category: 'Basic',
-    description: 'Mermaid basic.',
+    title: 'State Diagrams',
+    category: 'basic',
+    description: '',
     source: `
 stateDiagram-v2
-    [*] --> アイドル
-    
-    state アイドル {
-        [*] --> 省電力モード
-        省電力モード --> フル稼働: イベント発生
-        フル稼働 --> 省電力モード: タイムアウト
-    }
-    
-    アイドル --> 処理中: タスク開始
-    処理中 --> アイドル: タスク完了
+  [*] --> Idle
+  Idle --> Processing: start
+  Processing --> Complete: done
+  Complete --> [*]
 `,
     options: { transparent: true },
   },
 
-
   {
-    title: 'Mermaid graph Sequence Diagram',
-    category: 'Basic',
-    description: 'Mermaid basic.',
+    title: 'Sequence Diagrams',
+    category: 'basic',
+    description: '',
     source: `
 sequenceDiagram
-    participant Client
-    participant Server
-    participant Database
-    
-    Client->>+Server: リクエスト送信
-    Server->>+Database: データ問い合わせ
-    Database-->>-Server: 結果返却
-    Server-->>-Client: レスポンス送信
-    
-    Note over Client,Server: REST API通信
-    
-    alt データあり
-        Client->>Server: データ更新要求
-        Server->>Database: 更新実行
-    else データなし
-        Client->>Server: データ作成要求
-        Server->>Database: 作成実行
-    end
+  Alice->>Bob: Hello Bob!
+  Bob-->>Alice: Hi Alice!
+  Alice->>Bob: How are you?
+  Bob-->>Alice: Great, thanks!
 `,
     options: { transparent: true },
   },
 
-  // ══════════════════════════════════════════════════════════════════════════
-  //  HERO — Showcase diagram
-  // ══════════════════════════════════════════════════════════════════════════
-
   {
-    title: 'Beautiful Mermaid',
-    category: 'Hero',
-    description: 'Mermaid rendering, made beautiful.',
-    source: `stateDiagram-v2
-    direction LR
-    [*] --> Input
-    Input --> Parse: DSL
-    Parse --> Layout: AST
-    Layout --> SVG: Vector
-    Layout --> ASCII: Text
-    SVG --> Theme
-    ASCII --> Theme
-    Theme --> Output
-    Output --> [*]`,
+    title: 'Class Diagrams',
+    category: 'basic',
+    description: '',
+    source: `
+classDiagram
+  Animal <|-- Duck
+  Animal <|-- Fish
+  Animal: +int age
+  Animal: +String gender
+  Animal: +isMammal() bool
+  Duck: +String beakColor
+  Duck: +swim()
+  Duck: +quack()
+`,
     options: { transparent: true },
   },
 
+  {
+    title: 'ER Diagrams',
+    category: 'basic',
+    description: '',
+    source: `
+erDiagram
+  CUSTOMER ||--o{ ORDER : places
+  ORDER ||--|{ LINE_ITEM : contains
+  PRODUCT ||--o{ LINE_ITEM : "is in"
+`,
+    options: { transparent: true },
+  },
+
+  {
+    title: 'Inline Edge Styling',
+    category: 'basic',
+    description: '',
+    source: `
+graph TD
+  A --> B --> C
+  linkStyle 0 stroke:#ff0000,stroke-width:2px
+  linkStyle default stroke:#888888
+`,
+    options: { transparent: true },
+  },
 ]

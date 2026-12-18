@@ -36,7 +36,8 @@ export function renderSvg(
   graph: PositionedGraph,
   colors: DiagramColors,
   font: string = 'Inter',
-  transparent: boolean = false
+  transparent: boolean = false,
+  edgeLabelBorder: boolean = true
 ): string {
   const parts: string[] = []
 
@@ -72,7 +73,7 @@ export function renderSvg(
   // Each label is wrapped in <g class="edge-label">
   for (const edge of graph.edges) {
     if (edge.label) {
-      parts.push(renderEdgeLabel(edge, font))
+      parts.push(renderEdgeLabel(edge, font, edgeLabelBorder))
     }
   }
 
@@ -239,6 +240,55 @@ function pointsToPolylinePath(points: Point[]): string {
   return points.map(p => `${p.x},${p.y}`).join(' ')
 }
 
+function renderEdgeLabel(
+  edge: PositionedEdge,
+  font: string,
+  defaultBorder: boolean = true
+): string {
+  // Use layout-computed label position when available (layout-aware, avoids collisions).
+  // Fall back to geometric midpoint of the edge polyline.
+  const mid = edge.labelPosition ?? edgeMidpoint(edge.points)
+  const label = edge.label!
+  const padding = 8
+
+  // Measure text (works for both single and multi-line)
+  const metrics = measureMultilineText(label, FONT_SIZES.edgeLabel, FONT_WEIGHTS.edgeLabel)
+
+  // linkStyle の label-border:none / solid を優先し、未指定時は defaultBorder に従う
+  const borderStyle = edge.inlineStyle?.['label-border']?.toLowerCase()
+  const showBorder =
+    borderStyle === 'none' || borderStyle === 'false'
+      ? false
+      : borderStyle === 'solid' || borderStyle === 'true'
+        ? true
+        : defaultBorder
+
+  const rectStrokeAttrs = showBorder
+    ? `rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1"`
+    : `rx="2" ry="2" fill="var(--bg)" stroke="none"`
+
+  // Wrap in <g class="edge-label"> with reference to the edge it belongs to
+  const content = renderMultilineTextWithBackground(
+    label,
+    mid.x,
+    mid.y,
+    metrics.width,
+    metrics.height,
+    FONT_SIZES.edgeLabel,
+    padding,
+    `text-anchor="middle" font-size="${FONT_SIZES.edgeLabel}" font-weight="${FONT_WEIGHTS.edgeLabel}" fill="var(--_text-sec)"`,
+    rectStrokeAttrs
+  )
+
+  // Semantic wrapper: links label to its edge via data-from/data-to
+  return (
+    `<g class="edge-label" data-from="${escapeAttr(edge.source)}" data-to="${escapeAttr(edge.target)}" data-label="${escapeAttr(label)}" data-border="${showBorder}">\n` +
+    `  ${content.replace(/\n/g, '\n  ')}\n` +
+    `</g>`
+  )
+}
+
+/*
 function renderEdgeLabel(edge: PositionedEdge, font: string): string {
   // Use layout-computed label position when available (layout-aware, avoids collisions).
   // Fall back to geometric midpoint of the edge polyline.
@@ -271,6 +321,8 @@ function renderEdgeLabel(edge: PositionedEdge, font: string): string {
     `</g>`
   )
 }
+*/
+
 
 /** Get the midpoint of a polyline (by walking segments) */
 function edgeMidpoint(points: Point[]): Point {

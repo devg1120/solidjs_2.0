@@ -67,6 +67,35 @@ function getCurrentDataset(): Sample[] {
   if (datasetSelect.value === 'test1') {
     return test1.map((s) => ({
       ...s,
+      options: { ...s.options, interactive: true },
+    }));
+  }
+  if (datasetSelect.value === 'test2') {
+    return test2.map((s) => ({
+      ...s,
+      options: { ...s.options, interactive: true },
+    }));
+  }
+  if (datasetSelect.value === 'test3') {
+    return test3.map((s) => ({
+      ...s,
+      options: { ...s.options, interactive: true },
+    }));
+  }
+  return samples;
+}
+
+/*
+function getCurrentDataset(): Sample[] {
+  if (datasetSelect.value === 'xychart') {
+    return xychartSamples.map((s) => ({
+      ...s,
+      options: { interactive: true },
+    }));
+  }
+  if (datasetSelect.value === 'test1') {
+    return test1.map((s) => ({
+      ...s,
       options: { interactive: true },
     }));
   }
@@ -84,6 +113,9 @@ function getCurrentDataset(): Sample[] {
   }
   return samples;
 }
+
+*/
+
 // カテゴリドロップダウンの更新
 function updateCategoryOptions() {
   const data = getCurrentDataset();
@@ -136,12 +168,13 @@ function renderSamples() {
     header.innerHTML = `
       <div>
         <h2>${escapeHtml(sample.title)}</h2>
-        <p class="sample-desc">${escapeHtml(sample.description)}</p>
+        <p class="sample-desc">${sample.description}</p>
       </div>
       <span class="badge">${escapeHtml(sample.category ?? 'Other')}</span>
     `;
 
 /*
+        <p class="sample-desc">${escapeHtml(sample.description)}</p>
     // 3カラムグリッド（ソース / SVG / ASCII）
     const grid = document.createElement('div');
     grid.className = 'sample-grid';

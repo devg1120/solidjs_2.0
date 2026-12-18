@@ -1,5 +1,6 @@
-import { renderMermaidSVG, renderMermaidASCII, THEMES } from './index';
-import { diagramColorsToAsciiTheme } from './ascii/index';
+//import { renderMermaidSVG, renderMermaidASCII, THEMES } from './index';
+import { renderMermaidSVG,  THEMES } from './index';
+//import { diagramColorsToAsciiTheme } from './ascii/index';
 import { samples, type Sample } from '../samples-data';
 import { test1 } from '../test1-data';
 import { test2 } from '../test2-data';

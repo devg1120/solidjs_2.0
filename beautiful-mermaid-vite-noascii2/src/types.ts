@@ -161,4 +161,7 @@ export interface RenderOptions {
   transparent?: boolean
   /** Enable hover tooltips on chart data points (xychart only). Default: false */
   interactive?: boolean
+  /** Show border around edge labels by default (overridable via `linkStyle ... label-border:none|solid`). Default: true */
+  edgeLabelBorder?: boolean
+
 }

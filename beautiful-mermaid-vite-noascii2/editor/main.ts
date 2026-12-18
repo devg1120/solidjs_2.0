@@ -1,4 +1,5 @@
-import { renderMermaidSVG, renderMermaidASCII, THEMES } from '../src/index';
+//import { renderMermaidSVG, renderMermaidASCII, THEMES } from '../src/index';
+import { renderMermaidSVG,  THEMES } from '../src/index';
 import { diagramColorsToAsciiTheme } from '../src/ascii/index';
 import { samples } from '../samples-data';
 import { test1 } from '../test1-data';
@@ -65,6 +66,11 @@ allPresets.forEach((item, idx) => {
   presetSelect.appendChild(opt);
 });
 
+const group = document.getElementById('group');
+
+group.textContent = "dataset: " + dataset ;
+
+
 // テーマ選択肢の生成
 const themeNames = Object.keys(THEMES);
 themeNames.forEach((name) => {
@@ -105,6 +111,20 @@ function applyEditorThemeColors() {
   }
 }
 
+
+// URLパラメータから初期オプション（layerSpacing, nodeSpacing 等）を復元
+function loadInitialOptions(): Record<string, unknown> {
+  const optsParam = url.searchParams.get('opts');
+  if (optsParam) {
+    try {
+      return JSON.parse(decodeURIComponent(atob(optsParam)));
+    } catch {
+      // パース失敗時は空オブジェクト
+    }
+  }
+  return {};
+}
+
 // URLハッシュからコード復元（「Open in Editor ↗」や共有リンクから開かれた場合）
 function loadInitialCode(): string {
   const hash = window.location.hash.slice(1);
@@ -119,12 +139,13 @@ function loadInitialCode(): string {
 }
 
 codeInput.value = loadInitialCode();
+let currentPresetOptions: Record<string, unknown> = loadInitialOptions();
 let lastOutput = '';
 let zoomLevel = 1;
 
 function updatePreview() {
   const code = codeInput.value;
-  const mode = modeSelect.value;
+  const mode = "svg";
   const theme = THEMES[themeSelect.value] || THEMES['github-light'];
   applyEditorThemeColors();
 
@@ -144,73 +165,99 @@ function updatePreview() {
 
   try {
     if (mode === 'svg') {
-      const svg = renderMermaidSVG(code, { ...theme, interactive: true });
+      const svg = renderMermaidSVG(code, {
+        ...currentPresetOptions,
+        ...theme,
+        interactive: true,
+      });
+      previewStage.innerHTML = svg;
+      lastOutput = svg;
+      applyZoom();
+    }
+  } catch (err) {
+    previewStage.innerHTML = `<pre style="color:#ef4444;font-size:0.85rem;">${String(err)}</pre>`;
+    lastOutput = '';
+  }
+}
+
+// 入力・設定変更時のリアルタイム更新
+codeInput.addEventListener('input', updatePreview);
+
+themeSelect.addEventListener('change', () => {
+  localStorage.setItem('bm-theme', themeSelect.value);
+  updatePreview();
+});
+
+presetSelect.addEventListener('change', () => {
+  const idx = Number(presetSelect.value);
+  if (!Number.isNaN(idx) && allPresets[idx]) {
+    codeInput.value = allPresets[idx]!.source;
+    currentPresetOptions = allPresets[idx]!.options ?? {};
+    updatePreview();
+  }
+});
+
+/*
+// URLハッシュからコード復元（「Open in Editor ↗」や共有リンクから開かれた場合）
+function loadInitialCode(): string {
+  const hash = window.location.hash.slice(1);
+  if (hash) {
+    try {
+      return decodeURIComponent(atob(hash));
+    } catch {
+      // デコード失敗時はデフォルトにフォールバック
+    }
+  }
+  return samples[0]?.source ?? 'graph TD\n  A[Start] --> B[End]';
+}
+
+codeInput.value = loadInitialCode();
+let lastOutput = '';
+let zoomLevel = 1;
+
+function updatePreview() {
+
+let currentPresetOptions: Record<string, unknown> = {};
+
+// presetSelect.addEventListener('change', ...) 内
+presetSelect.addEventListener('change', () => {
+  const idx = Number(presetSelect.value);
+  if (!Number.isNaN(idx) && allPresets[idx]) {
+    codeInput.value = allPresets[idx]!.source;
+    currentPresetOptions = allPresets[idx]!.options ?? {};
+    updatePreview();
+  }
+});
+
+  const code = codeInput.value;
+  //const mode = modeSelect.value;
+  const mode = "svg";
+  const theme = THEMES[themeSelect.value] || THEMES['github-light'];
+  applyEditorThemeColors();
+
+  document.body.style.setProperty('--t-bg', theme.bg);
+  document.body.style.setProperty('--t-fg', theme.fg);
+  document.body.style.setProperty('--t-accent', theme.accent || '#3b82f6');
+
+  const parentEl = previewStage.parentElement;
+  if (parentEl) {
+    parentEl.style.display = 'flex';
+    parentEl.style.alignItems = 'center';
+    parentEl.style.justifyContent = 'flex-start';
+    parentEl.style.overflow = 'auto';
+  }
+  previewStage.style.margin = 'auto';
+  previewStage.style.transform = 'none';
+
+  try {
+    if (mode === 'svg') {
+      //const svg = renderMermaidSVG(code, { ...theme, interactive: true });
+      const svg = renderMermaidSVG(code, { ...currentPresetOptions, ...theme, interactive: true });
       previewStage.innerHTML = svg;
       lastOutput = svg;
       applyZoom(); // 現在のズーム倍率をSVGの実寸に反映
    } else {
-      const ascii = renderMermaidASCII(code, {
-        useAscii: mode === 'ascii-pure',
-        colorMode: 'html',
-        theme: diagramColorsToAsciiTheme(theme),
-      });
-
-      // 1. 先に DOM へ要素を生成して挿入する
-      previewStage.innerHTML = `<pre id="ascii-output">${ascii}</pre>`;
-
-      // 2. 挿入した後の要素を取得して等幅フォントを適用する
-      const asciiOut = document.getElementById('ascii-output');
-      if (asciiOut) {
-        asciiOut.style.setProperty(
-          'font-family',
-          "'Cascadia Mono', 'BIZ UDGothic', 'MS Gothic', 'Courier New', monospace",
-          'important'
-        );
-        asciiOut.style.setProperty('font-size', '12px', 'important');
-        asciiOut.style.setProperty('line-height', '1.2', 'important');
-        asciiOut.style.setProperty('letter-spacing', '0px', 'important');
-        asciiOut.style.setProperty('font-variant-ligatures', 'none', 'important');
-        asciiOut.style.setProperty('white-space', 'pre', 'important');
-        asciiOut.style.setProperty('margin', '0', 'important');
-      }
-
-      lastOutput = renderMermaidASCII(code, {
-        useAscii: mode === 'ascii-pure',
-        colorMode: 'none',
-      });
     }
-/*
-    } else {
-      const ascii = renderMermaidASCII(code, {
-        useAscii: mode === 'ascii-pure',
-        colorMode: 'html',
-        theme: diagramColorsToAsciiTheme(theme),
-      });
-
-     const asciiOut = document.getElementById('ascii-output');
-      if (asciiOut) {
-        asciiOut.style.setProperty(
-          'font-family',
-          "'Cascadia Mono', 'BIZ UDGothic', 'MS Gothic', 'Courier New', monospace",
-          'important'
-        );
-        asciiOut.style.setProperty('font-size', '12px', 'important');
-        asciiOut.style.setProperty('line-height', '1.2', 'important');
-        asciiOut.style.setProperty('letter-spacing', '0px', 'important');
-        asciiOut.style.setProperty('font-variant-ligatures', 'none', 'important');
-        asciiOut.style.setProperty('white-space', 'pre', 'important');
-        asciiOut.style.setProperty('margin', '0', 'important');
-      }
-
-      previewStage.innerHTML = `<pre id="ascii-output">${ascii}</pre>`;
-      lastOutput = renderMermaidASCII(code, {
-        useAscii: mode === 'ascii-pure',
-        colorMode: 'none',
-      });
-
-
-    }
-    */
   } catch (err) {
     previewStage.innerHTML = `<pre style="color:#ef4444;font-size:0.85rem;">${String(err)}</pre>`;
     lastOutput = '';
@@ -218,7 +265,7 @@ function updatePreview() {
 }
 // 入力・設定変更時のリアルタイム更新
 codeInput.addEventListener('input', updatePreview);
-modeSelect.addEventListener('change', updatePreview);
+//modeSelect.addEventListener('change', updatePreview);
 
 themeSelect.addEventListener('change', () => {
   localStorage.setItem('bm-theme', themeSelect.value);
@@ -232,6 +279,9 @@ presetSelect.addEventListener('change', () => {
     updatePreview();
   }
 });
+
+//------------------------------------------------------------------------------
+*/
 // 出力コピー（SVGまたはASCIIテキスト）
 copyBtn.addEventListener('click', async () => {
   if (!lastOutput) return;

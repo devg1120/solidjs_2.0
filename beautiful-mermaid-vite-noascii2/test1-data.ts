@@ -106,8 +106,11 @@ flowchart LR
     3 === 4
     5 -.- 6
     A --> B
+    A2 <--> B2
     C ==> D
+    C2 <==> D2
     E -.-> F
+    E2 <-.-> F2
     G --> H
     i --- j --- k
     linkStyle 6 stroke:#f7768e,stroke-width:2px

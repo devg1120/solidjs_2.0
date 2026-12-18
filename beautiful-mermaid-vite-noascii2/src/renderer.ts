@@ -96,6 +96,9 @@ export function renderSvg(
  * The reverse marker uses orient="auto-start-reverse" to flip automatically.
  * Arrow color uses var(--_arrow) CSS variable.
  */
+
+
+/*
 function arrowMarkerDefs(): string {
   const w = ARROW_HEAD.width
   const h = ARROW_HEAD.height
@@ -115,10 +118,6 @@ function arrowMarkerDefs(): string {
   )
 }
 
-/**
- * Generate arrow markers tinted to a specific color (for linkStyle stroke overrides).
- * IDs are suffixed with a sanitized color string to avoid collisions.
- */
 function arrowMarkerDefsForColor(color: string): string {
   const w = ARROW_HEAD.width
   const h = ARROW_HEAD.height
@@ -132,6 +131,40 @@ function arrowMarkerDefsForColor(color: string): string {
     `\n  </marker>` +
     `\n  <marker id="arrowhead-start-${suffix}" markerWidth="${w}" markerHeight="${h}" refX="1" refY="${h / 2}" orient="auto-start-reverse">` +
     `\n    <polygon points="${w} 0, 0 ${h / 2}, ${w} ${h}" ${arrowStyle} />` +
+    `\n  </marker>`
+  )
+}
+*/
+function arrowMarkerDefs(): string {
+  const w = ARROW_HEAD.width
+  const h = ARROW_HEAD.height
+  const arrowStyle = 'fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round"'
+  const refX = w - 1
+  return (
+    // Forward arrow (marker-end)
+    `  <marker id="arrowhead" markerWidth="${w}" markerHeight="${h}" refX="${refX}" refY="${h / 2}" orient="auto">` +
+    `\n    <polygon points="0 0, ${w} ${h / 2}, 0 ${h}" ${arrowStyle} />` +
+    `\n  </marker>` +
+    // Reverse arrow (marker-start) — 進行方向ポリゴンを auto-start-reverse で反転させる
+    `  <marker id="arrowhead-start" markerWidth="${w}" markerHeight="${h}" refX="${refX}" refY="${h / 2}" orient="auto-start-reverse">` +
+    `\n    <polygon points="0 0, ${w} ${h / 2}, 0 ${h}" ${arrowStyle} />` +
+    `\n  </marker>`
+  )
+}
+
+function arrowMarkerDefsForColor(color: string): string {
+  const w = ARROW_HEAD.width
+  const h = ARROW_HEAD.height
+  const escaped = escapeAttr(color)
+  const arrowStyle = `fill="${escaped}" stroke="${escaped}" stroke-width="0.75" stroke-linejoin="round"`
+  const refX = w - 1
+  const suffix = markerSuffix(color)
+  return (
+    `  <marker id="arrowhead-${suffix}" markerWidth="${w}" markerHeight="${h}" refX="${refX}" refY="${h / 2}" orient="auto">` +
+    `\n    <polygon points="0 0, ${w} ${h / 2}, 0 ${h}" ${arrowStyle} />` +
+    `\n  </marker>` +
+    `  <marker id="arrowhead-start-${suffix}" markerWidth="${w}" markerHeight="${h}" refX="${refX}" refY="${h / 2}" orient="auto-start-reverse">` +
+    `\n    <polygon points="0 0, ${w} ${h / 2}, 0 ${h}" ${arrowStyle} />` +
     `\n  </marker>`
   )
 }

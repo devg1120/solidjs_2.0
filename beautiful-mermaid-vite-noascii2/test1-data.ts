@@ -113,6 +113,9 @@ flowchart LR
     E2 <-.-> F2
     G --> H
     i --- j --- k
+    x -- ラベル --> X
+    y -. ラベル .-> Y
+    z == ラベル ==> Z
     linkStyle 6 stroke:#f7768e,stroke-width:2px
     style C fill:#10b981,stroke:#059669
 
